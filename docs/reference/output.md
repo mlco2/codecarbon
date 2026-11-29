@@ -69,7 +69,7 @@ or configuration.
 | gpu_energy | Energy used per GPU (kWh) | Accumulated board-energy counter: NVML `nvmlDeviceGetTotalEnergyConsumption` (`core/gpu_nvidia.py`) or AMD `amdsmi_get_energy_count` (`core/gpu_amd.py`); while the counter cannot be read, the power sampled every second × time. PUE-inflated |
 | ram_energy | Energy used per RAM (kWh) | Modelled RAM power × interval, PUE-inflated |
 | energy_consumed | Sum of cpu_energy, gpu_energy and ram_energy (kWh) | Sum of the three columns above; every term already PUE-inflated |
-| water_consumed | Water footprint of the run, in litres | Computed: `wue × energy_consumed`. `0` unless you set `wue` |
+| water_consumed | Water footprint of the run, in litres | Computed: `wue × IT energy` (energy before PUE, following The Green Grid definition of WUE). `0` unless you set `wue` |
 | country_name | Name of the country where the infrastructure is hosted | IP geolocation (geojs, ipinfo.io fallback), or config in offline mode |
 | country_iso_code | 3-letter alphabet ISO Code of the respective country | As `country_name` |
 | region | Province/State/City where the compute infrastructure is hosted | As `country_name`; on cloud, from the cloud region lookup |
@@ -92,7 +92,7 @@ or configuration.
 | ram_used_gb | Average RAM used during tracking period (GB) | Mean of `psutil.virtual_memory().used` samples |
 | on_cloud | `Y` if on cloud, `N` for private infrastructure | Cloud instance metadata probe (`core/cloud.py`) |
 | pue | Power Usage Effectiveness applied to this run (default `1.0`) | Config, see the PUE note |
-| wue | Water Usage Effectiveness in L/kWh (default `0`) | Config |
+| wue | Water Usage Effectiveness in L/kWh of IT equipment energy (default `0`) | Config |
 
 ### Notes on provenance
 
