@@ -22,6 +22,11 @@ CodeCarbon measures actual power consumption (CPU, GPU, RAM) and converts it to 
 
 Use CodeCarbon for training and local inference. Use EcoLogits for remote API inference. Together they cover the full lifecycle of AI workloads.
 
+## Related CodeCarbon projects
+
+- [Agentic Footprint](https://github.com/mlco2/agentic-footprint) (`afoot`) is an open-source command-line tool that measures the energy use and carbon footprint of four AI coding agents: Claude Code, Codex, OpenCode and Pi. It uses CodeCarbon for local energy and EcoLogits to estimate remote inference. It is still in beta (v0.1.1); the [Agentic Footprint documentation](https://mlco2.github.io/agentic-footprint/) shows how to get started.
+- The [CodeCarbon desktop app](https://github.com/mlco2/codecarbon-gui) is a tray and menu-bar app that tracks your computer's energy use and CO₂ emissions. From the tray or menu bar you can start and stop a measurement, watch live power, energy and CO₂e, and browse your history. Its Agents tab uses `afoot`. You don't need Python, and there are installers for macOS, Windows and Linux. It is an unsigned public beta (v0.1.9).
+
 ## Other tools
 
 For a comparison with carbontracker, eco2AI, experiment-impact-tracker, Zeus, Scaphandre, ML CO2 Impact and cloud provider tooling, see [CodeCarbon and the alternatives](alternatives.md).
