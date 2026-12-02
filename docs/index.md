@@ -81,6 +81,8 @@ A single datacenter can consume large amounts of energy to run computing code. A
 | [Accuracy and validation](explanation/accuracy.md) | How accurate the numbers are, and why |
 | [Alternatives comparison](explanation/alternatives.md) | CodeCarbon vs other carbon tracking tools |
 | [EcoLogits](https://ecologits.ai/latest/?utm_source=codecarbon&utm_medium=docs) | Track emissions from GenAI API calls |
+| [Agentic Footprint](https://mlco2.github.io/agentic-footprint/) | Measure the energy use and carbon footprint of AI coding agents (beta) |
+| [CodeCarbon desktop app](https://github.com/mlco2/codecarbon-gui) | Track your computer's energy use and CO₂ emissions, and see your history, from the tray (unsigned beta) |
 | [Discord Community](https://discord.gg/GS9js2XkJR) | Chat with us and the community |
 
 ## Contributors & Acknowledgements
