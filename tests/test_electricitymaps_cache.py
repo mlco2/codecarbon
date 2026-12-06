@@ -3,7 +3,7 @@ from unittest import mock
 
 import responses
 
-from codecarbon.core.carbon_intensity import electricitymaps
+from codecarbon.core.carbon_intensity import base, electricitymaps
 from codecarbon.core.carbon_intensity.electricitymaps import ElectricityMapsProvider
 from codecarbon.core.emissions import Emissions
 from codecarbon.core.units import Energy
@@ -67,8 +67,16 @@ class TestElectricityMapsCache(unittest.TestCase):
     def test_expired_cache_entry_is_refetched(self):
         self._add_success_response()
 
-        with mock.patch.object(ElectricityMapsProvider, "cache_ttl", 0):
+        # Move the provider's clock past the TTL instead of setting the TTL to 0:
+        # time.monotonic() has ~15 ms resolution on Windows, so two calls can
+        # land in the same tick and an entry with TTL 0 still looks fresh.
+        clock = mock.Mock()
+        clock.monotonic.return_value = 1000.0
+        with mock.patch.object(base, "time", clock):
             ElectricityMapsProvider().get_carbon_intensity(self._geo)
+            clock.monotonic.return_value = (
+                1000.0 + ElectricityMapsProvider.cache_ttl + 1
+            )
             ElectricityMapsProvider().get_carbon_intensity(self._geo)
 
         assert len(responses.calls) == 2
