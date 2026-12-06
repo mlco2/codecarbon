@@ -21,6 +21,12 @@ class TestMultiRankWarning(unittest.TestCase):
             1, self._warnings(SLURM_LOCALID="3", SLURM_TASKS_PER_NODE="4(x2)")
         )
 
+    def test_non_zero_local_rank_in_container_mode_warns(self):
+        # "container" currently measures the whole node, like "machine".
+        self.assertEqual(
+            1, self._warnings(tracking_mode="container", SLURM_LOCALID="1")
+        )
+
     def test_no_warning_without_double_counting(self):
         # Local rank 0 is the recommended tracker.
         self.assertEqual(
@@ -38,3 +44,10 @@ class TestMultiRankWarning(unittest.TestCase):
             with mock.patch("codecarbon.core.slurm.logger") as mocked_logger:
                 OfflineEmissionsTracker(country_iso_code="FRA", tracking_mode="machine")
         self.assertEqual(1, mocked_logger.warning.call_count)
+
+    def test_tracker_accepts_container_mode(self):
+        with mock.patch.dict("os.environ", {}, clear=True):
+            tracker = OfflineEmissionsTracker(
+                country_iso_code="FRA", tracking_mode="container"
+            )
+        self.assertEqual("container", tracker._tracking_mode)

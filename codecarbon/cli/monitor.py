@@ -49,6 +49,7 @@ def run_and_monitor(
     directory. The file path is shown in the final report.
     """
     # Suppress all CodeCarbon logs during execution
+    from codecarbon.core.tracking_mode import TrackingMode
     from codecarbon.emissions_tracker import EmissionsTracker, OfflineEmissionsTracker
     from codecarbon.external.logger import set_logger_level
 
@@ -72,7 +73,7 @@ def run_and_monitor(
 
     tracker_cls = OfflineEmissionsTracker if offline else EmissionsTracker
     # Track the command's process unless `--tracking-mode` says otherwise.
-    tracker_args.setdefault("tracking_mode", "process")
+    tracker_args.setdefault("tracking_mode", TrackingMode.PROCESS.value)
     tracker = tracker_cls(**tracker_args)
 
     print("🌱 CodeCarbon: Starting emissions tracking...")

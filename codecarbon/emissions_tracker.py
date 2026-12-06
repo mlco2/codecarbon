@@ -26,6 +26,7 @@ import psutil
 from codecarbon._version import __version__
 from codecarbon.core.config import get_hierarchical_config, normalize_gpu_ids
 from codecarbon.core.slurm import warn_on_multi_rank_double_counting
+from codecarbon.core.tracking_mode import TrackingMode
 from codecarbon.core.units import Energy, Power, Time, Water
 from codecarbon.core.util import count_cpus, count_physical_cpus, suppress
 from codecarbon.external.hardware import CPU, GPU, AppleSiliconChip, Raspberry
@@ -552,6 +553,7 @@ class BaseEmissionsTracker(ABC):
         :param tracking_mode: One of "process" or "machine" in order to measure the
                               power consumption due to the entire machine or to try and
                               isolate the tracked processe's in isolation.
+                              "container" (beta) currently behaves like "machine".
                               Defaults to "machine".
         :param log_level: Global codecarbon log level. Accepts one of:
                             {"debug", "info", "warning", "error", "critical"}.
@@ -675,7 +677,7 @@ class BaseEmissionsTracker(ABC):
         self._set_from_conf(logging_logger, "logging_logger")
         self._set_from_conf(prometheus_url, "prometheus_url", "localhost:9091")
         self._set_from_conf(output_handlers, "output_handlers", [])
-        self._set_from_conf(tracking_mode, "tracking_mode", "machine")
+        self._set_from_conf(tracking_mode, "tracking_mode", TrackingMode.MACHINE.value)
         self._set_from_conf(on_csv_write, "on_csv_write", "append")
         self._set_from_conf(live_output_file, "live_output_file", None)
         self._set_from_conf(metadata, "metadata")
@@ -700,10 +702,10 @@ class BaseEmissionsTracker(ABC):
                 f"Using forced carbon intensity: {self.force_carbon_intensity_g_co2e_kwh} gCO2e/kWh."
             )
 
-        if self._tracking_mode not in ["machine", "process"]:
+        if self._tracking_mode not in {mode.value for mode in TrackingMode}:
+            valid = ", ".join(repr(mode.value) for mode in TrackingMode)
             raise ValueError(
-                "tracking_mode must be 'machine' or 'process', "
-                f"got {self._tracking_mode!r}"
+                f"tracking_mode must be one of {valid}, got {self._tracking_mode!r}"
             )
         set_logger_level(self._log_level)
         set_logger_format(self._logger_preamble)
@@ -1906,6 +1908,7 @@ def track_emissions(
     :param tracking_mode: One of "process" or "machine" in order to measure the
                           power consumption due to the entire machine or to try and
                           isolate the tracked processe's in isolation.
+                          "container" (beta) currently behaves like "machine".
                           Defaults to "machine".
     :param log_level: Global codecarbon log level. Accepts one of:
                       {"debug", "info", "warning", "error", "critical"}.
