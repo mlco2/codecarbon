@@ -38,6 +38,8 @@ class ElectricityMapsProvider(CarbonIntensityProvider):
     cache_ttl = ELECTRICITYMAPS_CACHE_TTL
     cooldown = ELECTRICITYMAPS_COOLDOWN
     max_cooldown = ELECTRICITYMAPS_MAX_COOLDOWN
+    #: Seconds before the HTTP request is abandoned.
+    timeout = ELECTRICITYMAPS_API_TIMEOUT
     error_class = ElectricityMapsAPIError
     cooldown_error_class = ElectricityMapsAPICooldownError
 
@@ -67,7 +69,7 @@ class ElectricityMapsProvider(CarbonIntensityProvider):
             URL,
             params=self._params(geo),
             headers={"auth-token": self.api_token},
-            timeout=ELECTRICITYMAPS_API_TIMEOUT,
+            timeout=self.timeout,
         )
         if resp.status_code != 200:
             try:

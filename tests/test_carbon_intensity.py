@@ -174,3 +174,98 @@ class TestLegacyModules(unittest.TestCase):
         with patch.object(NationalGridESOProvider, "_fetch", return_value=100.0):
             result = national_grid_eso_api.get_emissions(Energy.from_energy(kWh=1), GBR)
         assert result == pytest.approx(0.1)
+
+    def test_electricitymaps_api_requests_can_still_be_patched(self):
+        from codecarbon.core import electricitymaps_api
+
+        with patch("codecarbon.core.electricitymaps_api.requests.get") as get:
+            get.return_value.status_code = 200
+            get.return_value.json.return_value = {"carbonIntensity": 300}
+            with patch.object(electricitymaps_api, "ELECTRICITYMAPS_API_TIMEOUT", 1):
+                assert electricitymaps_api.get_carbon_intensity(GBR, "token") == 300
+        assert get.call_args.kwargs["timeout"] == 1
+
+    def test_electricitymaps_api_honours_its_patched_cache_ttl(self):
+        from codecarbon.core import electricitymaps_api
+
+        with (
+            patch.object(
+                ElectricityMapsProvider, "_fetch", return_value=200.0
+            ) as fetch,
+            patch.object(electricitymaps_api, "ELECTRICITYMAPS_CACHE_TTL", -1),
+        ):
+            electricitymaps_api.get_carbon_intensity(GBR, "token")
+            electricitymaps_api.get_carbon_intensity(GBR, "token")
+        assert fetch.call_count == 2
+
+    def test_electricitymaps_api_honours_its_patched_cooldown(self):
+        from codecarbon.core import electricitymaps_api
+
+        with (
+            patch.object(
+                ElectricityMapsProvider,
+                "_fetch",
+                side_effect=ElectricityMapsAPIError("x"),
+            ) as fetch,
+            patch.object(electricitymaps_api, "ELECTRICITYMAPS_COOLDOWN", 0),
+            patch.object(electricitymaps_api, "ELECTRICITYMAPS_MAX_COOLDOWN", 0),
+        ):
+            for _ in range(2):
+                # Never ElectricityMapsAPICooldownError: the cooldown is disabled.
+                with pytest.raises(ElectricityMapsAPIError, match="^x$"):
+                    electricitymaps_api.get_carbon_intensity(GBR, "token")
+        assert fetch.call_count == 2
+
+    def test_electricitymaps_api_reset_cache(self):
+        from codecarbon.core import electricitymaps_api
+
+        with patch.object(
+            ElectricityMapsProvider, "_fetch", return_value=200.0
+        ) as fetch:
+            electricitymaps_api.get_carbon_intensity(GBR, "token")
+            electricitymaps_api.reset_cache()
+            electricitymaps_api.get_carbon_intensity(GBR, "token")
+        assert fetch.call_count == 2
+
+    def test_national_grid_eso_api_requests_can_still_be_patched(self):
+        from codecarbon.core import national_grid_eso_api
+
+        with patch("codecarbon.core.national_grid_eso_api.requests.get") as get:
+            get.return_value.status_code = 200
+            get.return_value.json.return_value = {
+                "data": [{"intensity": {"actual": 100, "forecast": 90}}]
+            }
+            with patch.object(
+                national_grid_eso_api, "NATIONAL_GRID_ESO_API_TIMEOUT", 1
+            ):
+                result = national_grid_eso_api.get_emissions(
+                    Energy.from_energy(kWh=1), GBR
+                )
+        assert result == pytest.approx(0.1)
+        assert get.call_args.kwargs["timeout"] == 1
+
+    def test_national_grid_eso_api_honours_its_patched_constants(self):
+        from codecarbon.core import national_grid_eso_api
+
+        energy = Energy.from_energy(kWh=1)
+        with (
+            patch.object(
+                NationalGridESOProvider, "_fetch", return_value=100.0
+            ) as fetch,
+            patch.object(national_grid_eso_api, "NATIONAL_GRID_ESO_CACHE_TTL", -1),
+        ):
+            national_grid_eso_api.get_emissions(energy, GBR)
+            national_grid_eso_api.get_emissions(energy, GBR)
+        assert fetch.call_count == 2
+
+    def test_national_grid_eso_api_clear_cache(self):
+        from codecarbon.core import national_grid_eso_api
+
+        energy = Energy.from_energy(kWh=1)
+        with patch.object(
+            NationalGridESOProvider, "_fetch", return_value=100.0
+        ) as fetch:
+            national_grid_eso_api.get_emissions(energy, GBR)
+            national_grid_eso_api.clear_cache()
+            national_grid_eso_api.get_emissions(energy, GBR)
+        assert fetch.call_count == 2

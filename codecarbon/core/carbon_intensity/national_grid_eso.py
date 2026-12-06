@@ -45,6 +45,8 @@ class NationalGridESOProvider(CarbonIntensityProvider):
     cache_ttl = NATIONAL_GRID_ESO_CACHE_TTL
     cooldown = NATIONAL_GRID_ESO_COOLDOWN
     max_cooldown = NATIONAL_GRID_ESO_MAX_COOLDOWN
+    #: Seconds before the HTTP request is abandoned.
+    timeout = NATIONAL_GRID_ESO_API_TIMEOUT
     error_class = NationalGridESOAPIError
     cooldown_error_class = NationalGridESOAPICooldownError
 
@@ -72,7 +74,7 @@ class NationalGridESOProvider(CarbonIntensityProvider):
         return None
 
     def _fetch(self, geo: GeoMetadata) -> float:
-        resp = requests.get(URL, timeout=NATIONAL_GRID_ESO_API_TIMEOUT)
+        resp = requests.get(URL, timeout=self.timeout)
         if resp.status_code != 200:
             raise NationalGridESOAPIError(
                 f"National Grid ESO API returned status {resp.status_code}"
