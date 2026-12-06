@@ -136,12 +136,17 @@ def test_national_grid_eso_is_not_queried_outside_great_britain(http_calls):
 
 
 def test_tracker_uses_national_grid_eso_in_great_britain(http_calls, monkeypatch):
-    # Trackers read the token from the environment, and Electricity Maps would
-    # then answer before ESO.
+    # Trackers read the token from the environment and from the developer's
+    # config files, and Electricity Maps would then be asked before ESO. An
+    # explicit empty token overrides them all, deprecated keys included.
     monkeypatch.delenv("CODECARBON_ELECTRICITYMAPS_API_TOKEN", raising=False)
     live = NationalGridESOProvider().get_carbon_intensity(GBR)
 
-    implied = run_tracker(country_iso_code="GBR", use_national_grid_eso_api=True)
+    implied = run_tracker(
+        country_iso_code="GBR",
+        use_national_grid_eso_api=True,
+        electricitymaps_api_token="",
+    )
 
     assert implied == pytest.approx(live)
     assert http_calls == {ESO_HOST: 1}
