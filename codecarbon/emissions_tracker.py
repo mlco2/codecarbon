@@ -550,10 +550,10 @@ class BaseEmissionsTracker(ABC):
         :param electricitymaps_api_token: API token for electricitymaps.com (formerly co2signal.com)
         :param co2_signal_api_token: [DEPRECATED] Use electricitymaps_api_token instead.
                                      Old parameter name for backward compatibility.
-        :param tracking_mode: One of "process" or "machine" in order to measure the
-                              power consumption due to the entire machine or to try and
-                              isolate the tracked processe's in isolation.
-                              "container" (beta) currently behaves like "machine".
+        :param tracking_mode: One of "machine", "process" or "container" (beta),
+                              to measure the power consumption of the entire machine
+                              or to try and isolate the tracked process.
+                              "container" currently behaves like "machine".
                               Defaults to "machine".
         :param log_level: Global codecarbon log level. Accepts one of:
                             {"debug", "info", "warning", "error", "critical"}.
@@ -1909,10 +1909,10 @@ def track_emissions(
     :param electricitymaps_api_token: API token for electricitymaps.com (formerly co2signal.com)
     :param co2_signal_api_token: [DEPRECATED] Use electricitymaps_api_token instead.
                                  Old parameter name for backward compatibility.
-    :param tracking_mode: One of "process" or "machine" in order to measure the
-                          power consumption due to the entire machine or to try and
-                          isolate the tracked processe's in isolation.
-                          "container" (beta) currently behaves like "machine".
+    :param tracking_mode: One of "machine", "process" or "container" (beta),
+                          to measure the power consumption of the entire machine
+                          or to try and isolate the tracked process.
+                          "container" currently behaves like "machine".
                           Defaults to "machine".
     :param log_level: Global codecarbon log level. Accepts one of:
                       {"debug", "info", "warning", "error", "critical"}.

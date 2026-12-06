@@ -52,6 +52,7 @@ class RAM(BaseHardware):
             children (int, optional): Look for children of the process when computing
                                       total RAM used. Defaults to True.
             tracking_mode (str, optional): Whether to track "machine" or "process" RAM.
+                                          "container" (beta) tracks like "machine".
                                           Defaults to "machine".
             force_ram_power (int, optional): User-provided RAM power in watts. If provided,
                                            this value is used instead of estimating RAM power.
