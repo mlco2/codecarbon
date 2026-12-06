@@ -149,6 +149,26 @@ class TestEmissionsProviderChain(unittest.TestCase):
             emissions.get_private_infra_emissions(Energy.from_energy(kWh=1), france)
         mocked_fetch.assert_not_called()
 
+    def test_provider_failing_in_is_supported_falls_through_to_the_next(self):
+        class _Broken(_FixedProvider):
+            name = "Broken"
+
+            def is_supported(self, geo):
+                return geo.country_iso_code.upper() == "GBR"
+
+        nowhere = GeoMetadata(country_iso_code=None, country_name=None)
+        emissions = Emissions(
+            self._data_source, providers=[_Broken(), _FixedProvider(300.0)]
+        )
+
+        with self.assertLogs("codecarbon", level="ERROR") as log:
+            result = emissions.get_private_infra_emissions(
+                Energy.from_energy(kWh=1), nowhere
+            )
+
+        assert result == pytest.approx(0.3)
+        assert "Broken" in log.output[0]
+
 
 class TestLegacyModules(unittest.TestCase):
     """The pre-package module paths keep working for existing imports."""

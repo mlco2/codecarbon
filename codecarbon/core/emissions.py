@@ -221,9 +221,9 @@ class Emissions:
         and answers, or None so the caller uses CodeCarbon's static data.
         """
         for provider in self._providers:
-            if not provider.is_supported(geo):
-                continue
             try:
+                if not provider.is_supported(geo):
+                    continue
                 emissions = provider.get_emissions(energy, geo)
             except CarbonIntensityCooldownError as e:
                 # The failure that started the cooldown was already logged.
