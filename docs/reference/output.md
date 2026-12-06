@@ -85,7 +85,7 @@ or configuration.
 | longitude | Longitude of the machine | IP geolocation, full precision, see the coordinates note |
 | latitude | Latitude of the machine | IP geolocation, full precision, see the coordinates note |
 | ram_total_size | Total RAM available (GB) | `psutil.virtual_memory().total` |
-| tracking_mode | `machine` or `process` (default: `machine`) | Config |
+| tracking_mode | `machine`, `process` or `container` (beta) (default: `machine`) | Config |
 | cpu_utilization_percent | Average CPU utilization during tracking period (%) | Mean of `psutil.cpu_percent()` samples, taken every second |
 | gpu_utilization_percent | Average GPU utilization during tracking period (%) | Mean of NVML / AMDSMI utilization samples, taken every second |
 | ram_utilization_percent | Average RAM utilization during tracking period (%) | Mean of `psutil.virtual_memory().percent` samples |

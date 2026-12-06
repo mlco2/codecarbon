@@ -11,6 +11,16 @@ from codecarbon.external.ram import RAM, RAM_SLOT_POWER_X86
 
 
 class TestRAM(unittest.TestCase):
+    def test_container_mode_matches_machine_mode(self):
+        # "container" (beta) measures like "machine" until it gets its own logic.
+        with mock.patch(
+            "codecarbon.external.ram.psutil.virtual_memory",
+            return_value=mock.Mock(total=64 * 1024**3),
+        ):
+            machine = RAM(tracking_mode="machine").total_power()
+            container = RAM(tracking_mode="container").total_power()
+        self.assertEqual(machine.W, container.W)
+
     def test_ram_diff(self):
         ram = RAM(tracking_mode="process")
 
