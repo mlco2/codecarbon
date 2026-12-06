@@ -104,8 +104,12 @@ energy *= self._pue
 
 This means `cpu_energy`, `gpu_energy` and `ram_energy` in the CSV are **already
 inflated by the PUE**, not just `energy_consumed` and `emissions`. Do not
-multiply by PUE a second time when reusing the per-component columns. Water
-consumption is derived from the post-PUE energy in the same loop.
+multiply by PUE a second time when reusing the per-component columns.
+
+Water consumption is computed in the same loop but **before** PUE is applied:
+`water = wue * energy` uses IT equipment energy, because WUE is defined as
+litres per kWh of IT equipment energy (The Green Grid, WP#35). Scaling it by
+PUE would overstate on-site water by the PUE factor.
 
 ## CPU
 

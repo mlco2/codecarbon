@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 import pandas as pd
+import pytest
 import requests
 import responses
 
@@ -2145,3 +2146,39 @@ class TestConstructorFailureReleasesLock(unittest.TestCase):
                     save_to_file=False,
                 )
         self.lockfile_path.unlink(missing_ok=True)
+
+
+def _water_after_one_measurement(pue: float, wue: float, it_kwh: float):
+    tracker = OfflineEmissionsTracker(
+        country_iso_code="FRA",
+        pue=pue,
+        wue=wue,
+        output_methods=[],
+        allow_multiple_runs=True,
+    )
+    hardware = mock.MagicMock()
+    hardware.measure_power_and_energy.return_value = (
+        Power.from_watts(100),
+        Energy.from_energy(kWh=it_kwh),
+    )
+    tracker._hardware = [hardware]
+    tracker._do_measurements()
+    return tracker._total_energy.kWh, tracker._total_water.litres
+
+
+def test_wue_applies_to_it_energy_before_pue():
+    """WUE is litres per kWh of IT equipment energy (The Green Grid, WP#35),
+    so on-site water must not be scaled by PUE. Energy still includes PUE."""
+    energy_kwh, water_litres = _water_after_one_measurement(
+        pue=1.5, wue=0.5, it_kwh=2.0
+    )
+    assert energy_kwh == pytest.approx(3.0)
+    assert water_litres == pytest.approx(1.0)  # 0.5 x 2.0, not 0.5 x 3.0
+
+
+def test_wue_with_pue_of_one_is_unchanged():
+    energy_kwh, water_litres = _water_after_one_measurement(
+        pue=1.0, wue=0.5, it_kwh=2.0
+    )
+    assert energy_kwh == pytest.approx(2.0)
+    assert water_litres == pytest.approx(1.0)
