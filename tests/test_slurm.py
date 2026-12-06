@@ -46,8 +46,7 @@ class TestMultiRankWarning(unittest.TestCase):
         self.assertEqual(1, mocked_logger.warning.call_count)
 
     def test_tracker_accepts_container_mode(self):
-        with mock.patch.dict("os.environ", {}, clear=True):
-            tracker = OfflineEmissionsTracker(
-                country_iso_code="FRA", tracking_mode="container"
-            )
+        tracker = OfflineEmissionsTracker(
+            country_iso_code="FRA", tracking_mode="container"
+        )
         self.assertEqual("container", tracker._tracking_mode)
