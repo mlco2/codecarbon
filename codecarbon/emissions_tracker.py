@@ -707,6 +707,10 @@ class BaseEmissionsTracker(ABC):
             raise ValueError(
                 f"tracking_mode must be one of {valid}, got {self._tracking_mode!r}"
             )
+        # Store the plain string, also when a TrackingMode member was passed:
+        # formatting a member gives "TrackingMode.CONTAINER" on Python 3.11+.
+        self._tracking_mode = TrackingMode(self._tracking_mode).value
+        self._conf["tracking_mode"] = self._tracking_mode
         set_logger_level(self._log_level)
         set_logger_format(self._logger_preamble)
         warn_on_multi_rank_double_counting(self._tracking_mode)

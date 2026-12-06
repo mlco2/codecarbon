@@ -2,6 +2,7 @@ import unittest
 from unittest import mock
 
 from codecarbon.core.slurm import warn_on_multi_rank_double_counting
+from codecarbon.core.tracking_mode import TrackingMode
 from codecarbon.emissions_tracker import OfflineEmissionsTracker
 
 
@@ -50,3 +51,15 @@ class TestMultiRankWarning(unittest.TestCase):
             country_iso_code="FRA", tracking_mode="container"
         )
         self.assertEqual("container", tracker._tracking_mode)
+
+    def test_tracker_stores_a_tracking_mode_member_as_its_value(self):
+        # The enum is public, so users may pass a member instead of a string.
+        with mock.patch.dict("os.environ", {"SLURM_LOCALID": "1"}):
+            with mock.patch("codecarbon.core.slurm.logger") as mocked_logger:
+                tracker = OfflineEmissionsTracker(
+                    country_iso_code="FRA", tracking_mode=TrackingMode.CONTAINER
+                )
+        self.assertIs(str, type(tracker._tracking_mode))
+        self.assertEqual("container", tracker._conf["tracking_mode"])
+        message = mocked_logger.warning.call_args.args[0]
+        self.assertIn("tracking_mode is 'container'", message)
