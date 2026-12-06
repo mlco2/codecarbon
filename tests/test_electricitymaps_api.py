@@ -48,3 +48,13 @@ class TestElectricityMapsAPI(unittest.TestCase):
         with pytest.raises(electricitymaps.ElectricityMapsAPIError) as error:
             ElectricityMapsProvider().get_carbon_intensity(self._geo)
         assert "502 Bad Gateway" in str(error.value)
+
+    @responses.activate
+    def test_answer_without_carbon_intensity_is_an_error(self):
+        responses.add(
+            responses.GET, electricitymaps.URL, json={"zone": "FR"}, status=200
+        )
+        with pytest.raises(
+            electricitymaps.ElectricityMapsAPIError, match="No carbonIntensity"
+        ):
+            ElectricityMapsProvider().get_carbon_intensity(self._geo)
