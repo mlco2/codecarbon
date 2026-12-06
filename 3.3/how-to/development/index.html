@@ -1582,6 +1582,23 @@ with the contributing guide.">
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Tests">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#live-carbon-intensity-providers" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Live carbon intensity providers
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2486,6 +2503,23 @@ with the contributing guide.">
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Tests">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#live-carbon-intensity-providers" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Live carbon intensity providers
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2787,6 +2821,20 @@ uv<span class="w"> </span>run<span class="w"> </span>--python<span class="w"> </
 <p>For example: <code>uv run python -m unittest tests.test_energy.TestEnergy.test_wraparound_delta_correct_value</code></p>
 <p>Some tests will fail if you do not set <em>CODECARBON_ALLOW_MULTIPLE_RUNS</em> with <code>export CODECARBON_ALLOW_MULTIPLE_RUNS=True</code> before running test manually.</p>
 <p>To test the API, see <a href="#api">how to run it locally</a> first.</p>
+<h3 id="live-carbon-intensity-providers">Live carbon intensity providers<a class="headerlink" href="#live-carbon-intensity-providers" title="Permanent link">&para;</a></h3>
+<p><code>tests/test_carbon_intensity_integ.py</code> calls the real Electricity Maps and
+National Grid ESO APIs. It is excluded from <code>test-package</code>, so run it yourself
+after changing anything under <code>codecarbon/core/carbon_intensity/</code>:</p>
+<div class="highlight"><pre><span></span><code><span class="nb">export</span><span class="w"> </span><span class="nv">CODECARBON_ELECTRICITYMAPS_API_TOKEN</span><span class="o">=</span>your-token<span class="w">   </span><span class="c1"># optional, see below</span>
+uv<span class="w"> </span>run<span class="w"> </span>task<span class="w"> </span>test-carbon-intensity-integ
+</code></pre></div>
+<ul>
+<li>National Grid ESO needs no key, so its tests always run (they need internet access).</li>
+<li>The Electricity Maps tests that need a valid token are skipped unless
+  <code>CODECARBON_ELECTRICITYMAPS_API_TOKEN</code> is set, the same variable CodeCarbon
+  reads. A free personal token from the
+  <a href="https://portal.electricitymaps.com/">Electricity Maps portal</a> is enough.</li>
+</ul>
 <p>Core and external classes are unit tested, with one test file per class. Most pull requests are expected to contain either new tests or test updates. If you are unusure what to test / how to test it, please put it in the pull request description and the maintainers will help you.</p>
 <h2 id="stress-your-computer">Stress your computer<a class="headerlink" href="#stress-your-computer" title="Permanent link">&para;</a></h2>
 <p>To test CodeCarbon, it is useful to stress your computer to make it use its full power:</p>

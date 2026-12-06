@@ -3501,10 +3501,10 @@ The first level that answers wins.</p>
 </tr>
 <tr>
 <td>3</td>
-<td>Electricity Maps</td>
-<td>an API token is configured</td>
-<td>live grid intensity by lat/lon or country code</td>
-<td><code>get_private_infra_emissions</code>, <code>core/electricitymaps_api.py</code></td>
+<td>Live providers</td>
+<td>tried in order, each when enabled: <strong>Electricity Maps</strong> when an API token is configured; <strong>National Grid ESO</strong> when <code>use_national_grid_eso_api</code> is on and the machine is in Great Britain</td>
+<td>live grid intensity: Electricity Maps by lat/lon or country code, National Grid ESO for GB as a whole</td>
+<td><code>get_private_infra_emissions</code>, <a href="https://github.com/mlco2/codecarbon/tree/master/codecarbon/core/carbon_intensity"><code>core/carbon_intensity/</code></a></td>
 </tr>
 <tr>
 <td>4</td>
