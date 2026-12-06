@@ -47,14 +47,16 @@ class _KeyState:
 
 
 class CarbonIntensityProvider(ABC):
-    #: Human-readable name, used in logs.
+    #: Human-readable name, used in logs. Defaults to the class name.
     name: ClassVar[str]
     #: Seconds a fetched value is served from the cache.
-    cache_ttl: ClassVar[float]
+    cache_ttl: ClassVar[float] = 60
     #: First wait after a failure; doubles per consecutive failure up to the max.
     cooldown: ClassVar[float] = 30
     max_cooldown: ClassVar[float] = 3600
-    #: Raised for fetch failures and for skipped requests respectively.
+    #: What ``_fetch`` raises for an unusable answer, and what is raised when a
+    #: request is skipped. Other ``_fetch`` failures (network errors) are not
+    #: converted to ``error_class``.
     error_class: ClassVar[Type[CarbonIntensityError]] = CarbonIntensityError
     cooldown_error_class: ClassVar[Type[CarbonIntensityCooldownError]] = (
         CarbonIntensityCooldownError
@@ -67,6 +69,8 @@ class CarbonIntensityProvider(ABC):
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
+        if not hasattr(cls, "name"):
+            cls.name = cls.__name__
         cls._states = {}
         cls._key_locks = {}
         cls._registry_lock = threading.Lock()
@@ -108,9 +112,11 @@ class CarbonIntensityProvider(ABC):
         Return the grid carbon intensity for ``geo`` in gCO2e/kWh, cached.
 
         Raises:
-            error_class: the request failed or returned unusable data.
             cooldown_error_class: the request was skipped because a recent one
                 failed.
+            Exception: whatever ``_fetch`` raised, unchanged: ``error_class`` for
+                an unusable answer, but also network errors such as
+                ``requests.exceptions.ConnectionError``.
         """
         key = self._cache_key(geo)
         lock, state = self._lock_and_state(key)

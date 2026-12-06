@@ -4,6 +4,7 @@ from unittest.mock import patch
 import pytest
 
 from codecarbon.core.carbon_intensity import (
+    CarbonIntensityCooldownError,
     CarbonIntensityProvider,
     NationalGridESOProvider,
     build_providers,
@@ -95,6 +96,35 @@ class TestCarbonIntensityProvider(unittest.TestCase):
         # THEN another class with the same cache key is unaffected
         assert _FixedProvider().get_carbon_intensity(GBR) == 100.0
         assert _FixedProvider._states is not _FailingProvider._states
+
+    def test_name_and_cache_ttl_have_defaults(self):
+        class _Minimal(CarbonIntensityProvider):
+            fetches = 0
+
+            @classmethod
+            def from_config(cls, conf):
+                return None
+
+            def _cache_key(self, geo):
+                return None
+
+            def _fetch(self, geo):
+                type(self).fetches += 1
+                if self.fetches == 1:
+                    raise RuntimeError("API down")
+                return 100.0
+
+        provider = _Minimal()
+        with pytest.raises(RuntimeError):
+            provider.get_carbon_intensity(GBR)
+        # The cooldown message needs the name.
+        with pytest.raises(CarbonIntensityCooldownError, match="_Minimal API"):
+            provider.get_carbon_intensity(GBR)
+        _Minimal.reset_cache()
+        # The second lookup needs cache_ttl.
+        assert provider.get_carbon_intensity(GBR) == 100.0
+        assert provider.get_carbon_intensity(GBR) == 100.0
+        assert _Minimal.fetches == 2
 
 
 class TestEmissionsProviderChain(unittest.TestCase):
