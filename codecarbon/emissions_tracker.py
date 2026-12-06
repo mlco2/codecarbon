@@ -578,7 +578,8 @@ class BaseEmissionsTracker(ABC):
                     and the reported energy, including forced values: with
                     `force_cpu_power=100` and `pue=1.5` the CPU is reported at 150 W.
         :param wue: WUE (Water Usage Effectiveness) of the data center. Units of L/kWh:
-                    litres of water consumed per kilowatt-hour of electricity consumed.
+                    litres of on-site water consumed per kilowatt-hour of IT
+                    equipment energy (before PUE), as defined by The Green Grid.
         :param force_carbon_intensity_g_co2e_kwh: Override grid carbon intensity
                                                   in gCO2e/kWh for emissions calculations.
         :param force_mode_cpu_load: Force the addition of a CPU in MODE_CPU_LOAD
@@ -1505,10 +1506,12 @@ class BaseEmissionsTracker(ABC):
                 power,
                 energy,
             ) = hardware.measure_power_and_energy(last_duration=last_duration)
+            # WUE is defined per kWh of IT equipment energy (The Green Grid,
+            # WP#35), so apply it before PUE scales energy to the facility.
+            water = Water.from_litres(litres=self._wue * energy.kWh)
             # Apply the PUE of the datacenter
             power *= self._pue
             energy *= self._pue
-            water = Water.from_litres(litres=self._wue * energy.kWh)
             self._total_energy += energy
             self._total_water += water
             if isinstance(hardware, CPU):
@@ -1954,7 +1957,8 @@ def track_emissions(
                 the reported power and the reported energy, including forced values:
                 with `force_cpu_power=100` and `pue=1.5` the CPU is reported at 150 W.
     :param wue: WUE (Water Usage Effectiveness) of the data center. Units of L/kWh:
-                litres of water consumed per kilowatt-hour of electricity consumed.
+                litres of on-site water consumed per kilowatt-hour of IT
+                equipment energy (before PUE), as defined by The Green Grid.
     :param force_carbon_intensity_g_co2e_kwh: Override grid carbon intensity
                          in gCO2e/kWh for emissions calculations.
     :param force_mode_cpu_load: Force the addition of a CPU in MODE_CPU_LOAD.
