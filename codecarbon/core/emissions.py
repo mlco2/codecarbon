@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Dict, Optional, Sequence
 from codecarbon.core.carbon_intensity import (
     CarbonIntensityCooldownError,
     CarbonIntensityProvider,
+    build_providers,
 )
 from codecarbon.core.units import EmissionsPerKWh, Energy
 from codecarbon.external.geography import CloudMetadata, GeoMetadata
@@ -36,9 +37,11 @@ class Emissions:
     def __init__(
         self,
         data_source: DataSource,
-        *,
+        electricitymaps_api_token: Optional[str] = None,
+        co2_signal_api_token: Optional[str] = None,
         force_carbon_intensity_g_co2e_kwh: Optional[float] = None,
-        providers: Sequence[CarbonIntensityProvider] = (),
+        use_national_grid_eso_api: bool = False,
+        providers: Optional[Sequence[CarbonIntensityProvider]] = None,
     ):
         """
         :param force_carbon_intensity_g_co2e_kwh: Fixed intensity that overrides
@@ -46,9 +49,36 @@ class Emissions:
         :param providers: Live carbon intensity providers to try, in order, before
             CodeCarbon's static data. Build them from configuration with
             ``codecarbon.core.carbon_intensity.build_providers``.
+        :param electricitymaps_api_token: Kept for backward compatibility, use
+            ``providers``. Enables the Electricity Maps provider.
+        :param co2_signal_api_token: [DEPRECATED] Old name of
+            ``electricitymaps_api_token``.
+        :param use_national_grid_eso_api: Kept for backward compatibility, use
+            ``providers``. Enables the National Grid ESO provider.
         """
         self._data_source = data_source
         self._force_carbon_intensity_g_co2e_kwh = force_carbon_intensity_g_co2e_kwh
+
+        if co2_signal_api_token is not None:
+            logger.warning(
+                "Parameter 'co2_signal_api_token' is deprecated and will be removed in a future version. "
+                "Please use 'electricitymaps_api_token' instead."
+            )
+            if electricitymaps_api_token is None:
+                electricitymaps_api_token = co2_signal_api_token
+
+        legacy_conf = {
+            "electricitymaps_api_token": electricitymaps_api_token,
+            "use_national_grid_eso_api": use_national_grid_eso_api,
+        }
+        if providers is None:
+            providers = build_providers(legacy_conf)
+        elif any(legacy_conf.values()):
+            raise ValueError(
+                "Pass either 'providers' or the per-provider arguments "
+                "('electricitymaps_api_token', 'co2_signal_api_token', "
+                "'use_national_grid_eso_api'), not both."
+            )
         self._providers = list(providers)
 
     def get_cloud_emissions(
