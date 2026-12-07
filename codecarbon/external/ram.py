@@ -7,6 +7,7 @@ from typing import Optional
 
 import psutil
 
+from codecarbon.core.tracking_mode import TrackingMode
 from codecarbon.core.units import Power
 from codecarbon.core.util import SLURM_JOB_ID
 from codecarbon.external.hardware import B_TO_GB, BaseHardware
@@ -51,6 +52,7 @@ class RAM(BaseHardware):
             children (int, optional): Look for children of the process when computing
                                       total RAM used. Defaults to True.
             tracking_mode (str, optional): Whether to track "machine" or "process" RAM.
+                                          "container" (beta) tracks like "machine".
                                           Defaults to "machine".
             force_ram_power (int, optional): User-provided RAM power in watts. If provided,
                                            this value is used instead of estimating RAM power.
@@ -328,7 +330,7 @@ class RAM(BaseHardware):
         try:
             memory_GB = (
                 self.machine_memory_GB
-                if self._tracking_mode == "machine"
+                if self._tracking_mode in (TrackingMode.MACHINE, TrackingMode.CONTAINER)
                 else self.process_memory_GB
             )
             ram_power = Power.from_watts(self._calculate_ram_power(memory_GB))
