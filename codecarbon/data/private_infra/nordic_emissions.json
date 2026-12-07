@@ -78,11 +78,11 @@
       "description": "Finland",
       "year": 2025,
       "coverage": "97.44% (uncovered: Other 2.27%, Other renewable 0.29%)",
-      "note": "Prior value, kept. Recomputing 2025 with the same method and factor table as the other zones gives 73.4 at the coverage shown. ENTSO-E's production-type labels for Finland put more generation under peat, coal and gas than Statistics Finland's fuel-based figures, and less under biomass; moving that excess to biomass lowers the 2024 value from 87.8 to 72.7, so a value computed from the labels is biased upward. Statistics Finland has not yet published 2025."
+      "note": "Prior value, kept. Recomputing 2025 with the same method and factor table as the other zones gives 73.4 at the coverage shown. ENTSO-E's production-type labels for Finland put more generation under peat, coal and gas, and less under biomass, than Statistics Finland's fuel-based figures; moving that excess to biomass lowers the 2024 value from 87.8 to 72.7, so a value computed from the labels is biased upward. Statistics Finland has not yet published 2025."
     }
   },
   "metadata": {
-    "source": "SE1-SE4, NO1-NO5: ENTSO-E Transparency, Actual Generation per Production Type (A75), per bidding zone, full year 2025. FI: prior value (72.0), kept after a check against the same ENTSO-E A75 data for Finland, full year 2025, on the same method (73.4); see the FI note.",
+    "source": "SE1-SE4, NO1-NO5: ENTSO-E Transparency, Actual Generation per Production Type (A75), per bidding zone, full year 2025. FI: prior value (72.0), kept after a check on the same ENTSO-E A75 data for Finland, full year 2025, with the same method (73.4); see the FI note.",
     "method": "Production-based generation mix: energy-weighted average over the year of each production type's share multiplied by its factor from CodeCarbon's carbon_intensity_per_source.json; ENTSO-E 'Biomass' and 'Waste' use its 'biomass' and 'waste' entries. Production types with no entry in that table (ENTSO-E 'Other', 'Other renewable') stay in the denominator with factor 0, so each value is a complete gCO2eq/kWh factor over all zone generation; the per-zone 'coverage' field gives the share that has a factor. Where coverage is well below 100% the value is a lower bound. Not consumption-based: the Electricity Maps API path remains the consumption-based source when a token is configured.",
     "provenance": "Derived reproducibly by Khepri v1.3 (avalyset/khepri), archived at https://doi.org/10.5281/zenodo.22285397. Method described in https://arxiv.org/abs/2608.29717. Note that the archived record and the paper also publish these zones on an IPCC AR5 factor basis; those figures are not the ones shipped here.",
     "last_updated": "2026-10-23",
