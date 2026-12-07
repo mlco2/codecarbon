@@ -78,7 +78,7 @@
       "description": "Finland",
       "year": 2025,
       "coverage": "97.44% (uncovered: Other 2.27%, Other renewable 0.29%)",
-      "note": "Prior value, kept. Recomputing 2025 with the same method and factor table as the other zones gives 73.4 at the coverage shown. ENTSO-E's production-type labels for Finland put more generation under peat, coal and gas than Statistics Finland's fuel-based figures, and less under wood fuels; moving that excess to biomass lowers the 2024 value from 87.8 to 72.7, so a value computed from the labels is biased upward. Statistics Finland has not yet published 2025."
+      "note": "Prior value, kept. Recomputing 2025 with the same method and factor table as the other zones gives 73.4 at the coverage shown. ENTSO-E's production-type labels for Finland put more generation under peat, coal and gas than Statistics Finland's fuel-based figures, and less under biomass; moving that excess to biomass lowers the 2024 value from 87.8 to 72.7, so a value computed from the labels is biased upward. Statistics Finland has not yet published 2025."
     }
   },
   "metadata": {
