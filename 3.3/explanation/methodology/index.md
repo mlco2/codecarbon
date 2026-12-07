@@ -49,7 +49,7 @@ CodeCarbon does not separately model disk I/O, network transfer, displays, cooli
 
 ### Tracking modes
 
-The `tracking_mode` parameter (`"machine"` or `"process"`, default `"machine"`) controls the **scope** of attribution, independently of which measurement backend was selected.
+The `tracking_mode` parameter (`"machine"` or `"process"`, default `"machine"`) controls the **scope** of attribution, independently of which measurement backend was selected. A third value, `"container"` (beta), currently measures exactly like `"machine"`, so everything said here about machine mode applies to it.
 
 **Machine mode** measures the whole hardware stack. It is the straightforward reading, and the right one on a dedicated machine.
 

@@ -2907,10 +2907,11 @@ static data.</p>
 <p>If <code>electricitymaps_api_token</code> is also set, Electricity Maps takes priority
 and this source is only used as a fallback if that call fails.</p>
 <h2 id="tracking-mode">Tracking Mode<a class="headerlink" href="#tracking-mode" title="Permanent link">&para;</a></h2>
-<p>The <code>tracking_mode</code> parameter controls how CodeCarbon measures power consumption. It accepts two values:</p>
+<p>The <code>tracking_mode</code> parameter controls how CodeCarbon measures power consumption. It accepts three values:</p>
 <ul>
 <li><strong><code>"machine"</code></strong> (default): Measures power for the entire machine — total RAM in use and total CPU load across all processes.</li>
 <li><strong><code>"process"</code></strong>: Isolates measurements to the tracked process — only the process's RAM usage and its share of CPU time are used to estimate power.</li>
+<li><strong><code>"container"</code></strong> (beta): Meant for code running in a container. It currently measures exactly like <code>"machine"</code>; container-specific measurements will be added to it in later releases, so its numbers may change between versions.</li>
 </ul>
 <p>This setting affects <strong>RAM and CPU</strong> measurements. GPU power is always measured at the device level regardless of tracking mode.</p>
 <p>Set it in your config file:</p>

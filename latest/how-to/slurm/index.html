@@ -3011,7 +3011,8 @@ git<span class="w"> </span>pull
 <p class="admonition-title">One tracker per node</p>
 <p>With <code>tracking_mode="machine"</code> (the default), each tracker measures the whole node.
 If several ranks on one node start a tracker, the node is counted several times.
-CodeCarbon logs a warning when a machine-mode tracker runs on a SLURM local rank
+<code>tracking_mode="container"</code> (beta) measures the whole node too, for now.
+CodeCarbon logs a warning when a machine- or container-mode tracker runs on a SLURM local rank
 other than 0 (<code>SLURM_LOCALID</code>). Start the tracker on local rank 0 only, or use
 <code>tracking_mode="process"</code>.</p>
 </div>

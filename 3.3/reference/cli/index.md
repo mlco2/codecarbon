@@ -74,7 +74,7 @@ Each option overrides the matching key of `.codecarbon.config` or `CODECARBON_*`
 | `--emissions-endpoint` | string | \- | HTTP endpoint receiving the emissions |
 | `--logger-preamble` | string | \- | Text prefixed to the tracker log messages |
 | `--gpu-ids` | string | \- | Comma-separated GPU IDs to track, such as `0,2` |
-| `--tracking-mode` | string | \- | `machine` or `process` (`process` when wrapping a command) |
+| `--tracking-mode` | string | \- | `machine`, `process` or `container` (beta) (`process` when wrapping a command) |
 | `--force-cpu-power` | float | \- | CPU power in watts, replaces the estimate |
 | `--force-ram-power` | float | \- | RAM power in watts, replaces the estimate |
 | `--force-mode-cpu-load` | flag | \- | Estimate CPU power from its load |

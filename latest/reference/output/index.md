@@ -77,7 +77,7 @@ The **Provenance** column says where each number comes from: a hardware counter,
 | longitude | Longitude of the machine | IP geolocation, full precision, see the coordinates note |
 | latitude | Latitude of the machine | IP geolocation, full precision, see the coordinates note |
 | ram\_total\_size | Total RAM available (GB) | `psutil.virtual_memory().total` |
-| tracking\_mode | `machine` or `process` (default: `machine`) | Config |
+| tracking\_mode | `machine`, `process` or `container` (beta) (default: `machine`) | Config |
 | cpu\_utilization\_percent | Average CPU utilization during tracking period (%) | Mean of `psutil.cpu_percent()` samples, taken every second |
 | gpu\_utilization\_percent | Average GPU utilization during tracking period (%) | Mean of NVML / AMDSMI utilization samples, taken every second |
 | ram\_utilization\_percent | Average RAM utilization during tracking period (%) | Mean of `psutil.virtual_memory().percent` samples |

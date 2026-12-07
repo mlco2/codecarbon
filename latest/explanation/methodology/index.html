@@ -3052,7 +3052,9 @@ distributed communication.</p>
 <h3 id="tracking-modes">Tracking modes<a class="headerlink" href="#tracking-modes" title="Permanent link">&para;</a></h3>
 <p>The <code>tracking_mode</code> parameter (<code>"machine"</code> or <code>"process"</code>, default
 <code>"machine"</code>) controls the <strong>scope</strong> of attribution, independently of which
-measurement backend was selected.</p>
+measurement backend was selected. A third value, <code>"container"</code> (beta),
+currently measures exactly like <code>"machine"</code>, so everything said here about
+machine mode applies to it.</p>
 <p><strong>Machine mode</strong> measures the whole hardware stack. It is the straightforward
 reading, and the right one on a dedicated machine.</p>
 <p><strong>Process mode</strong> estimates the share attributable to your Python process and
