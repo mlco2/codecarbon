@@ -1,7 +1,12 @@
 import unittest
 from unittest.mock import patch
 
-from codecarbon.core import national_grid_eso_api
+from codecarbon.core.carbon_intensity import (
+    ElectricityMapsProvider,
+    NationalGridESOProvider,
+    build_providers,
+    national_grid_eso,
+)
 from codecarbon.core.emissions import Emissions
 from codecarbon.core.units import Energy
 from codecarbon.external.geography import CloudMetadata, GeoMetadata
@@ -296,7 +301,7 @@ class TestEmissions(unittest.TestCase):
         assert isinstance(emissions, float)
         self.assertAlmostEqual(emissions, 0.475, places=2)
 
-    @patch("codecarbon.core.electricitymaps_api.get_emissions")
+    @patch.object(ElectricityMapsProvider, "get_emissions")
     def test_private_infra_uses_forced_intensity_when_set(self, mocked_get_emissions):
         emissions_calculator = Emissions(
             self._data_source, force_carbon_intensity_g_co2e_kwh=50.0
@@ -338,6 +343,35 @@ class TestEmissions(unittest.TestCase):
         emission_factor_g = nordic_data["data"]["SE2"]["emission_factor"]
         assert isinstance(emissions, float)
         self.assertAlmostEqual(emissions, emission_factor_g / 1000, places=6)
+
+    def test_nordic_zones_count_no_factored_type_as_uncovered(self):
+        """
+        A zone's 'coverage' lists the production types that were counted at 0
+        because carbon_intensity_per_source.json had no factor for them. Once
+        the table gains a factor for one of those types, the zone has to be
+        recomputed, or it keeps understating the zone.
+        """
+        # GIVEN
+        factors = self._data_source.get_carbon_intensity_per_source_data()
+        nordic_data = self._data_source.get_nordic_country_energy_mix_data()
+
+        # WHEN
+        stale = []
+        for zone, entry in nordic_data["data"].items():
+            # FI has no coverage breakdown.
+            if "coverage" not in entry or entry["coverage"] == "100.00%":
+                continue
+            coverage = entry["coverage"]
+            self.assertIn("uncovered: ", coverage, zone)
+            listed = coverage.split("uncovered: ", 1)[1].rstrip(")").split(", ")
+            for item in listed:
+                self.assertRegex(item, r"^[A-Za-z ]+ \d+\.\d+%$", f"{zone}: {coverage}")
+                production_type = item.rsplit(" ", 1)[0]
+                if production_type.lower().replace(" ", "_") in factors:
+                    stale.append(f"{zone}: {production_type}")
+
+        # THEN
+        self.assertEqual(stale, [])
 
     def test_get_emissions_PRIVATE_INFRA_NORDIC_FINLAND(self):
         # WHEN
@@ -660,7 +694,7 @@ class TestEmissions(unittest.TestCase):
     # National Grid ESO API (opt-in)
     # ------------------------------------------------------------------
 
-    @patch("codecarbon.core.national_grid_eso_api.get_emissions")
+    @patch.object(NationalGridESOProvider, "get_emissions")
     def test_national_grid_eso_not_called_by_default(self, mocked_get_emissions):
         # GIVEN: use_national_grid_eso_api defaults to False
         emissions_calculator = Emissions(self._data_source)
@@ -672,12 +706,12 @@ class TestEmissions(unittest.TestCase):
         # THEN: the live API is never called unless explicitly opted in
         mocked_get_emissions.assert_not_called()
 
-    @patch("codecarbon.core.national_grid_eso_api.get_emissions")
+    @patch.object(NationalGridESOProvider, "get_emissions")
     def test_national_grid_eso_called_when_opted_in(self, mocked_get_emissions):
         # GIVEN
         mocked_get_emissions.return_value = 0.5
         emissions_calculator = Emissions(
-            self._data_source, use_national_grid_eso_api=True
+            self._data_source, providers=[NationalGridESOProvider()]
         )
         geo = GeoMetadata(country_iso_code="GBR", country_name="United Kingdom")
         energy = Energy.from_energy(kWh=1)
@@ -689,13 +723,13 @@ class TestEmissions(unittest.TestCase):
         mocked_get_emissions.assert_called_once_with(energy, geo)
         self.assertEqual(emissions, 0.5)
 
-    @patch("codecarbon.core.national_grid_eso_api.get_emissions")
+    @patch.object(NationalGridESOProvider, "get_emissions")
     def test_national_grid_eso_not_called_for_other_countries_even_when_opted_in(
         self, mocked_get_emissions
     ):
         # GIVEN
         emissions_calculator = Emissions(
-            self._data_source, use_national_grid_eso_api=True
+            self._data_source, providers=[NationalGridESOProvider()]
         )
         geo = GeoMetadata(country_iso_code="FRA", country_name="France")
 
@@ -706,15 +740,15 @@ class TestEmissions(unittest.TestCase):
         mocked_get_emissions.assert_not_called()
 
     @patch("codecarbon.core.emissions.logger")
-    @patch("codecarbon.core.national_grid_eso_api.get_emissions")
+    @patch.object(NationalGridESOProvider, "get_emissions")
     def test_national_grid_eso_error_falls_back_to_country_data(
         self, mocked_get_emissions, mocked_logger
     ):
-        mocked_get_emissions.side_effect = (
-            national_grid_eso_api.NationalGridESOAPIError("status 503")
+        mocked_get_emissions.side_effect = national_grid_eso.NationalGridESOAPIError(
+            "status 503"
         )
         emissions_calculator = Emissions(
-            self._data_source, use_national_grid_eso_api=True
+            self._data_source, providers=[NationalGridESOProvider()]
         )
         geo = GeoMetadata(country_iso_code="GBR", country_name="United Kingdom")
         energy = Energy.from_energy(kWh=1)
@@ -727,15 +761,15 @@ class TestEmissions(unittest.TestCase):
         mocked_logger.error.assert_called_once()
 
     @patch("codecarbon.core.emissions.logger")
-    @patch("codecarbon.core.national_grid_eso_api.get_emissions")
+    @patch.object(NationalGridESOProvider, "get_emissions")
     def test_national_grid_eso_cooldown_falls_back_without_logging_error(
         self, mocked_get_emissions, mocked_logger
     ):
         mocked_get_emissions.side_effect = (
-            national_grid_eso_api.NationalGridESOAPICooldownError("in cooldown")
+            national_grid_eso.NationalGridESOAPICooldownError("in cooldown")
         )
         emissions_calculator = Emissions(
-            self._data_source, use_national_grid_eso_api=True
+            self._data_source, providers=[NationalGridESOProvider()]
         )
         geo = GeoMetadata(country_iso_code="GBR", country_name="United Kingdom")
         energy = Energy.from_energy(kWh=1)
@@ -747,8 +781,8 @@ class TestEmissions(unittest.TestCase):
         )
         mocked_logger.error.assert_not_called()
 
-    @patch("codecarbon.core.national_grid_eso_api.get_emissions")
-    @patch("codecarbon.core.electricitymaps_api.get_emissions")
+    @patch.object(NationalGridESOProvider, "get_emissions")
+    @patch.object(ElectricityMapsProvider, "get_emissions")
     def test_national_grid_eso_not_called_when_electricitymaps_succeeds(
         self, mocked_em_get_emissions, mocked_ngeso_get_emissions
     ):
@@ -757,8 +791,12 @@ class TestEmissions(unittest.TestCase):
         mocked_em_get_emissions.return_value = 0.3
         emissions_calculator = Emissions(
             self._data_source,
-            electricitymaps_api_token="token",
-            use_national_grid_eso_api=True,
+            providers=build_providers(
+                {
+                    "electricitymaps_api_token": "token",
+                    "use_national_grid_eso_api": True,
+                }
+            ),
         )
         geo = GeoMetadata(country_iso_code="GBR", country_name="United Kingdom")
 

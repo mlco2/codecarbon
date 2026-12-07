@@ -253,6 +253,7 @@ class BaseEmissionsTracker(ABC):
                 "Please update your config to use 'electricitymaps_api_token' instead."
             )
             self._electricitymaps_api_token = old_token
+            self._conf["electricitymaps_api_token"] = old_token
 
     def _resolve_output_methods(
         self,
@@ -429,13 +430,13 @@ class BaseEmissionsTracker(ABC):
     def _ensure_emissions_engine(self) -> None:
         if self._emissions is not None:
             return
+        from codecarbon.core.carbon_intensity import build_providers
         from codecarbon.core.emissions import Emissions
 
         self._emissions = Emissions(
             self._data_source,
-            self._electricitymaps_api_token,
             force_carbon_intensity_g_co2e_kwh=self.force_carbon_intensity_g_co2e_kwh,
-            use_national_grid_eso_api=self._use_national_grid_eso_api,
+            providers=build_providers(self._conf),
         )
 
     def _ensure_geo_metadata(self) -> None:
@@ -749,7 +750,15 @@ class BaseEmissionsTracker(ABC):
             self._output_handlers.append(csv_file_handler)
 
         if OutputMethod.LOGGER in methods:
-            self._output_handlers.append(self._logging_logger)
+            if self._logging_logger is None:
+                logger.warning(
+                    "OutputMethod.LOGGER was requested but no `logging_logger`"
+                    " was provided, so the logger output is skipped. Pass"
+                    " `logging_logger=LoggerOutput(...)` to EmissionsTracker"
+                    " to enable it."
+                )
+            else:
+                self._output_handlers.append(self._logging_logger)
 
         if self._emissions_endpoint:
             self._output_handlers.append(HTTPOutput(self._emissions_endpoint))
