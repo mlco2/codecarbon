@@ -358,8 +358,8 @@ class TestEmissions(unittest.TestCase):
         # WHEN
         stale = []
         for zone, entry in nordic_data["data"].items():
-            # FI has no coverage breakdown.
-            if "coverage" not in entry or entry["coverage"] == "100.00%":
+            self.assertIn("coverage", entry, zone)
+            if entry["coverage"] == "100.00%":
                 continue
             coverage = entry["coverage"]
             self.assertIn("uncovered: ", coverage, zone)
