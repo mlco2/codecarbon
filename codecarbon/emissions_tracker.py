@@ -1552,6 +1552,7 @@ class BaseEmissionsTracker(ABC):
                 if hardware.chip_part == "CPU":
                     self._total_cpu_energy += energy
                     self._cpu_power = power
+                    self._cpu_power_sum += power.W
                     logger.info(
                         f"Energy consumed for all CPUs : {self._total_cpu_energy.kWh:.6f} kWh"
                         + f". Total CPU Power : {self._cpu_power.W} W"
@@ -1559,6 +1560,7 @@ class BaseEmissionsTracker(ABC):
                 elif hardware.chip_part == "RAM":
                     self._total_ram_energy += energy
                     self._ram_power = power
+                    self._ram_power_sum += power.W
                     logger.info(
                         f"Energy consumed for RAMs : {self._total_ram_energy.kWh:.6f} kWh"
                         + f". Total RAM Power : {self._ram_power.W} W"
