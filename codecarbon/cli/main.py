@@ -225,7 +225,6 @@ def config():
     )
 
     print("Welcome to CodeCarbon configuration wizard")
-    ask_telemetry_level_once()
     home = Path.home()
     global_path = (home / ".codecarbon.config").expanduser().resolve()
 
@@ -246,12 +245,16 @@ def config():
                 file_path = global_path
             else:
                 print(f"Using already existing global config file {global_path}")
-
+                ask_telemetry_level_once()
                 return
         else:
             file_path = create_new_config_file()
     else:
         file_path = create_new_config_file()
+    # Asked only once the wizard has picked and (re)created its config file:
+    # asking first wrote ~/.codecarbon.config, which the wizard then took for
+    # an existing config, and create_new_config_file then truncated.
+    ask_telemetry_level_once()
 
     api_endpoint = get_api_endpoint(file_path)
     api_endpoint = typer.prompt(
