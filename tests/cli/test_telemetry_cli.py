@@ -409,3 +409,65 @@ def test_ask_telemetry_level_once_writes_nothing(tmp_path, conf, answer):
         mock_select.return_value.ask.return_value = answer
         ask_telemetry_level_once()
     assert not global_path.exists()
+
+
+class _UnreachableApi:
+    """Stops the config wizard at its first API call."""
+
+    def __init__(self, *args, **kwargs):
+        pass
+
+    def set_access_token(self, token):
+        pass
+
+    def get_list_organizations(self):
+        raise RuntimeError("no API in tests")
+
+
+@pytest.fixture
+def config_wizard(home_and_work, monkeypatch):
+    """Run `codecarbon config` with no API; the telemetry prompt answers
+    `disabled` into the global file, like ask_telemetry_level_once does."""
+    home, _ = home_and_work
+    monkeypatch.setattr("codecarbon.cli.auth.get_access_token", lambda: "token")
+    monkeypatch.setattr("codecarbon.core.api_client.ApiClient", _UnreachableApi)
+    asked = []
+
+    def fake_ask():
+        asked.append(True)
+        write_telemetry_level(home / ".codecarbon.config", "disabled")
+
+    monkeypatch.setattr(cli_main, "ask_telemetry_level_once", fake_ask)
+    return home, asked
+
+
+def test_config_first_run_keeps_telemetry_answer(config_wizard):
+    """On a first run the telemetry answer must not make the wizard see an
+    'existing' global config, nor be erased when it creates that file."""
+    home, asked = config_wizard
+
+    # Accept the default config path, then the default API endpoint.
+    result = CliRunner().invoke(cli_main.codecarbon, ["config"], input="\n\n")
+
+    assert asked == [True]
+    assert "Existing global config file found" not in result.output
+    content = (home / ".codecarbon.config").read_text()
+    assert "telemetry_level = disabled" in content
+    assert "api_endpoint" in content
+
+
+def test_config_keeping_existing_file_still_asks_telemetry(config_wizard):
+    home, asked = config_wizard
+    (home / ".codecarbon.config").write_text("[codecarbon]\n")
+
+    with (
+        patch.object(cli_main, "show_config"),
+        patch.object(
+            cli_main, "questionary_prompt", return_value="~/.codecarbon.config"
+        ),
+    ):
+        result = CliRunner().invoke(cli_main.codecarbon, ["config"], input="n\n")
+
+    assert result.exit_code == 0
+    assert "Using already existing global config file" in result.output
+    assert asked == [True]
