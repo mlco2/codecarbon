@@ -96,7 +96,7 @@ tracker.stop()
 telemetry_level = disabled
 ```
 
-Or set `CODECARBON_TELEMETRY_LEVEL=disabled`, or run `codecarbon telemetry set disabled` (writes to the global `~/.codecarbon.config`, creating it if missing; pass `--config` to target a specific file instead).
+Or set `CODECARBON_TELEMETRY_LEVEL=disabled`, or run `codecarbon telemetry set disabled` (writes to the global `~/.codecarbon.config`, creating it if missing; pass `--config` to target a specific file instead). A `telemetry_level` in a local `./.codecarbon.config` or in `CODECARBON_TELEMETRY_LEVEL` still wins over the global file; when that happens, the command prints a warning naming the setting that keeps telemetry on.
 
 ## First run without explicit configuration
 
