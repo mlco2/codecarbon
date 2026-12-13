@@ -63,6 +63,76 @@ def test_telemetry_set_without_config_writes_global_not_local(tmp_path, monkeypa
     assert not local_path.exists()
 
 
+@pytest.fixture
+def home_and_work(tmp_path, monkeypatch):
+    """Isolated $HOME and working directory, with no telemetry env var."""
+    home = tmp_path / "home"
+    home.mkdir()
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.chdir(work)
+    monkeypatch.setattr(Path, "home", lambda: home)
+    monkeypatch.delenv("CODECARBON_TELEMETRY_LEVEL", raising=False)
+    return home, work
+
+
+def test_telemetry_set_warns_when_local_config_overrides(home_and_work):
+    """An opt-out saved in the global file must not report silent success
+    when ./.codecarbon.config keeps telemetry on."""
+    _, work = home_and_work
+    local_path = work / ".codecarbon.config"
+    local_path.write_text("[codecarbon]\ntelemetry_level = minimal\n")
+
+    result = CliRunner().invoke(telemetry_app, ["set", "disabled"])
+
+    assert result.exit_code == 0
+    assert "Warning" in result.output
+    assert "still 'minimal'" in result.output
+    assert str(local_path) in result.output.replace("\n", "")
+
+
+def test_telemetry_set_warns_when_env_var_overrides(home_and_work, monkeypatch):
+    monkeypatch.setenv("CODECARBON_TELEMETRY_LEVEL", "minimal")
+
+    result = CliRunner().invoke(telemetry_app, ["set", "disabled"])
+
+    assert result.exit_code == 0
+    assert "still 'minimal'" in result.output
+    assert "CODECARBON_TELEMETRY_LEVEL" in result.output
+
+
+def test_telemetry_set_warns_when_config_file_is_not_read(home_and_work, tmp_path):
+    other = tmp_path / "elsewhere.config"
+
+    result = CliRunner().invoke(
+        telemetry_app, ["set", "disabled", "--config", str(other)]
+    )
+
+    assert result.exit_code == 0
+    assert "still 'minimal'" in result.output
+    assert "is not read" in result.output
+
+
+def test_telemetry_set_no_warning_when_level_takes_effect(home_and_work):
+    result = CliRunner().invoke(telemetry_app, ["set", "disabled"])
+
+    assert result.exit_code == 0
+    assert "Warning" not in result.output
+
+
+def test_telemetry_interactive_warns_when_overridden(home_and_work, monkeypatch):
+    home, _ = home_and_work
+    monkeypatch.setenv("CODECARBON_TELEMETRY_LEVEL", "minimal")
+    with patch("codecarbon.cli.telemetry_cli.questionary.select") as select:
+        select.return_value.ask.return_value = "disabled"
+        result = CliRunner().invoke(
+            telemetry_app, ["--config", str(home / ".codecarbon.config")]
+        )
+
+    assert result.exit_code == 0
+    assert "CODECARBON_TELEMETRY_LEVEL" in result.output
+
+
 def test_telemetry_status_reports_stored_level():
     runner = CliRunner()
     with tempfile.TemporaryDirectory() as tmp:
