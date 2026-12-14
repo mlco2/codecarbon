@@ -69,8 +69,8 @@ distributed communication.
 The `tracking_mode` parameter (`"machine"` or `"process"`, default
 `"machine"`) controls the **scope** of attribution, independently of which
 measurement backend was selected. A third value, `"container"` (beta),
-currently measures exactly like `"machine"`, so everything said here about
-machine mode applies to it.
+measures like `"machine"`, except that RAM power is sized from the container's
+memory limit when that is lower (see [RAM](#ram)).
 
 **Machine mode** measures the whole hardware stack. It is the straightforward
 reading, and the right one on a dedicated machine.
@@ -339,10 +339,13 @@ The exception is the Raspberry Pi 5, where the PMIC measures the DRAM rails
 and that reading replaces the estimate.
 And some RAPL interface could expose RAM energy but they are rare.
 
-In `machine` mode, total RAM comes from `psutil`, which in a container usually
-reports the host's memory. For the power estimate, if `/sys/fs/cgroup` has a
-lower limit (`memory.max` in cgroup v2, `memory/memory.limit_in_bytes` in v1),
-that limit is used instead. `ram_total_size` in the output is unchanged.
+In `machine` and `container` modes, total RAM is the job's allocation in a SLURM
+job, and otherwise comes from `psutil`, which in a container usually reports the
+host's memory. In `container` mode, if `/sys/fs/cgroup` has a lower limit
+(`memory.max` in cgroup v2, `memory/memory.limit_in_bytes` in v1), the power
+estimate uses that limit instead, except in a SLURM job whose allocation was
+read. `machine` mode keeps the host total, for a container that monitors the
+whole machine. `ram_total_size` in the output is the same in both modes.
 
 **Stage 1 — guess the DIMM count** from total RAM, using a hardcoded step
 function (`RAM._estimate_dimm_count`):

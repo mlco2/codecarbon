@@ -53,6 +53,8 @@ Yes! CodeCarbon supports:
 
 Yes. CodeCarbon can be installed and used in Docker containers just like any other Python package using `pip install codecarbon`. Refer to the [installation guide](../how-to/installation.md) for details.
 
+If the container has a memory limit, `tracking_mode="container"` (beta) sizes the RAM power estimate from that limit instead of the host's memory.
+
 ## How can I help?
 
 If you find any functionality missing in the CodeCarbon repo, please [open an issue](https://github.com/mlco2/codecarbon/issues) so that you (and others!) can help add it. We did our best to cover all use cases and options, but we count on the open source community to help make the package an even greater success. You can also discuss ideas on [Discord](https://discord.gg/GS9js2XkJR) before diving into development.

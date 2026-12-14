@@ -27,7 +27,8 @@ CGROUP_MEMORY_LIMIT_FILES = (
 def _cgroup_memory_limit_bytes() -> Optional[int]:
     """
     Return the cgroup memory limit in bytes, or None when there is no limit
-    ("max" in cgroup v2) or no readable limit file.
+    ("max" in cgroup v2, or 0), the content is not a number, or no limit file
+    can be read.
     """
     for path in CGROUP_MEMORY_LIMIT_FILES:
         try:
@@ -76,7 +77,10 @@ class RAM(BaseHardware):
             children (int, optional): Look for children of the process when computing
                                       total RAM used. Defaults to True.
             tracking_mode (str, optional): Whether to track "machine" or "process" RAM.
-                                          "container" (beta) tracks like "machine".
+                                          "container" (beta) tracks like "machine",
+                                          but sizes RAM power from the container's
+                                          memory limit when that is lower than the
+                                          host's memory.
                                           Defaults to "machine".
             force_ram_power (int, optional): User-provided RAM power in watts. If provided,
                                            this value is used instead of estimating RAM power.
@@ -337,14 +341,15 @@ class RAM(BaseHardware):
             else psutil.virtual_memory().total / B_TO_GB
         )
 
-    def _machine_memory_for_power_GB(self) -> float:
+    def _container_memory_for_power_GB(self) -> float:
         """
-        Memory to size RAM power from in machine mode: machine_memory_GB, or the
-        container's cgroup memory limit when that is lower. SLURM jobs keep
-        their allocation.
+        Memory to size RAM power from in container mode: machine_memory_GB, or
+        the container's cgroup memory limit when that is lower. SLURM jobs keep
+        their allocation when scontrol returned one.
         """
         memory_GB = self.machine_memory_GB
-        if SLURM_JOB_ID:
+        # memory_size is only set once scontrol has returned the job's allocation.
+        if SLURM_JOB_ID and self.memory_size:
             return memory_GB
         limit = _cgroup_memory_limit_bytes()
         if limit is None or limit / B_TO_GB >= memory_GB:
@@ -373,11 +378,12 @@ class RAM(BaseHardware):
             return Power.from_watts(self._force_ram_power)
 
         try:
-            memory_GB = (
-                self._machine_memory_for_power_GB()
-                if self._tracking_mode in (TrackingMode.MACHINE, TrackingMode.CONTAINER)
-                else self.process_memory_GB
-            )
+            if self._tracking_mode == TrackingMode.CONTAINER:
+                memory_GB = self._container_memory_for_power_GB()
+            elif self._tracking_mode == TrackingMode.MACHINE:
+                memory_GB = self.machine_memory_GB
+            else:
+                memory_GB = self.process_memory_GB
             ram_power = Power.from_watts(self._calculate_ram_power(memory_GB))
             logger.debug(
                 f"RAM power estimation: {ram_power.W:.2f}W for {memory_GB:.2f}GB"
