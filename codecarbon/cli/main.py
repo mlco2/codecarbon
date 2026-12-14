@@ -501,7 +501,8 @@ def monitor(
         typer.Option(help="Deprecated: use --electricitymaps-api-token"),
     ] = None,
     tracking_mode: Annotated[
-        str | None, typer.Option(help="Tracking mode: process or machine")
+        str | None,
+        typer.Option(help="Tracking mode: machine, process or container (beta)"),
     ] = None,
     on_csv_write: Annotated[
         str | None, typer.Option(help="CSV write mode: append or update")

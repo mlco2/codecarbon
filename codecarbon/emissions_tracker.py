@@ -26,6 +26,7 @@ import psutil
 from codecarbon._version import __version__
 from codecarbon.core.config import get_hierarchical_config, normalize_gpu_ids
 from codecarbon.core.slurm import warn_on_multi_rank_double_counting
+from codecarbon.core.tracking_mode import TrackingMode
 from codecarbon.core.units import Energy, Power, Time, Water
 from codecarbon.core.util import count_cpus, count_physical_cpus, suppress
 from codecarbon.external.hardware import CPU, GPU, AppleSiliconChip, Raspberry
@@ -252,6 +253,7 @@ class BaseEmissionsTracker(ABC):
                 "Please update your config to use 'electricitymaps_api_token' instead."
             )
             self._electricitymaps_api_token = old_token
+            self._conf["electricitymaps_api_token"] = old_token
 
     def _resolve_output_methods(
         self,
@@ -428,13 +430,13 @@ class BaseEmissionsTracker(ABC):
     def _ensure_emissions_engine(self) -> None:
         if self._emissions is not None:
             return
+        from codecarbon.core.carbon_intensity import build_providers
         from codecarbon.core.emissions import Emissions
 
         self._emissions = Emissions(
             self._data_source,
-            self._electricitymaps_api_token,
             force_carbon_intensity_g_co2e_kwh=self.force_carbon_intensity_g_co2e_kwh,
-            use_national_grid_eso_api=self._use_national_grid_eso_api,
+            providers=build_providers(self._conf),
         )
 
     def _ensure_geo_metadata(self) -> None:
@@ -549,9 +551,10 @@ class BaseEmissionsTracker(ABC):
         :param electricitymaps_api_token: API token for electricitymaps.com (formerly co2signal.com)
         :param co2_signal_api_token: [DEPRECATED] Use electricitymaps_api_token instead.
                                      Old parameter name for backward compatibility.
-        :param tracking_mode: One of "process" or "machine" in order to measure the
-                              power consumption due to the entire machine or to try and
-                              isolate the tracked processe's in isolation.
+        :param tracking_mode: One of "machine", "process" or "container" (beta),
+                              to measure the power consumption of the entire machine
+                              or to try and isolate the tracked process.
+                              "container" currently behaves like "machine".
                               Defaults to "machine".
         :param log_level: Global codecarbon log level. Accepts one of:
                             {"debug", "info", "warning", "error", "critical"}.
@@ -675,7 +678,7 @@ class BaseEmissionsTracker(ABC):
         self._set_from_conf(logging_logger, "logging_logger")
         self._set_from_conf(prometheus_url, "prometheus_url", "localhost:9091")
         self._set_from_conf(output_handlers, "output_handlers", [])
-        self._set_from_conf(tracking_mode, "tracking_mode", "machine")
+        self._set_from_conf(tracking_mode, "tracking_mode", TrackingMode.MACHINE.value)
         self._set_from_conf(on_csv_write, "on_csv_write", "append")
         self._set_from_conf(live_output_file, "live_output_file", None)
         self._set_from_conf(metadata, "metadata")
@@ -700,11 +703,15 @@ class BaseEmissionsTracker(ABC):
                 f"Using forced carbon intensity: {self.force_carbon_intensity_g_co2e_kwh} gCO2e/kWh."
             )
 
-        if self._tracking_mode not in ["machine", "process"]:
+        if self._tracking_mode not in {mode.value for mode in TrackingMode}:
+            valid = ", ".join(repr(mode.value) for mode in TrackingMode)
             raise ValueError(
-                "tracking_mode must be 'machine' or 'process', "
-                f"got {self._tracking_mode!r}"
+                f"tracking_mode must be one of {valid}, got {self._tracking_mode!r}"
             )
+        # Store the plain string, also when a TrackingMode member was passed:
+        # formatting a member gives "TrackingMode.CONTAINER" on Python 3.11+.
+        self._tracking_mode = TrackingMode(self._tracking_mode).value
+        self._conf["tracking_mode"] = self._tracking_mode
         set_logger_level(self._log_level)
         set_logger_format(self._logger_preamble)
         warn_on_multi_rank_double_counting(self._tracking_mode)
@@ -743,7 +750,15 @@ class BaseEmissionsTracker(ABC):
             self._output_handlers.append(csv_file_handler)
 
         if OutputMethod.LOGGER in methods:
-            self._output_handlers.append(self._logging_logger)
+            if self._logging_logger is None:
+                logger.warning(
+                    "OutputMethod.LOGGER was requested but no `logging_logger`"
+                    " was provided, so the logger output is skipped. Pass"
+                    " `logging_logger=LoggerOutput(...)` to EmissionsTracker"
+                    " to enable it."
+                )
+            else:
+                self._output_handlers.append(self._logging_logger)
 
         if self._emissions_endpoint:
             self._output_handlers.append(HTTPOutput(self._emissions_endpoint))
@@ -1537,6 +1552,7 @@ class BaseEmissionsTracker(ABC):
                 if hardware.chip_part == "CPU":
                     self._total_cpu_energy += energy
                     self._cpu_power = power
+                    self._cpu_power_sum += power.W
                     logger.info(
                         f"Energy consumed for all CPUs : {self._total_cpu_energy.kWh:.6f} kWh"
                         + f". Total CPU Power : {self._cpu_power.W} W"
@@ -1544,6 +1560,7 @@ class BaseEmissionsTracker(ABC):
                 elif hardware.chip_part == "RAM":
                     self._total_ram_energy += energy
                     self._ram_power = power
+                    self._ram_power_sum += power.W
                     logger.info(
                         f"Energy consumed for RAMs : {self._total_ram_energy.kWh:.6f} kWh"
                         + f". Total RAM Power : {self._ram_power.W} W"
@@ -1903,9 +1920,10 @@ def track_emissions(
     :param electricitymaps_api_token: API token for electricitymaps.com (formerly co2signal.com)
     :param co2_signal_api_token: [DEPRECATED] Use electricitymaps_api_token instead.
                                  Old parameter name for backward compatibility.
-    :param tracking_mode: One of "process" or "machine" in order to measure the
-                          power consumption due to the entire machine or to try and
-                          isolate the tracked processe's in isolation.
+    :param tracking_mode: One of "machine", "process" or "container" (beta),
+                          to measure the power consumption of the entire machine
+                          or to try and isolate the tracked process.
+                          "container" currently behaves like "machine".
                           Defaults to "machine".
     :param log_level: Global codecarbon log level. Accepts one of:
                       {"debug", "info", "warning", "error", "critical"}.
