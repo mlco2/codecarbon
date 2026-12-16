@@ -2813,6 +2813,7 @@ Intel Core i7-1265UL,15.0
 Intel Core i7-12700H,45
 Intel Core i7-12700K,190
 Intel Core i7-1270P,64
+Intel Core i7-1355U,15.0
 Intel Core i7-1360P,28
 Intel Core i7-1365UE,15.0
 Intel Core i7-1365URE,15.0
@@ -3119,7 +3120,11 @@ Intel Core i9-11900T,35.0
 Intel Core i9-13900E,65.0
 Intel Core i9-13900K,125.0
 Intel Core i9-13900TE,35.0
+Intel Core i9-14900F,65.0
 Intel Core i9-14900HX,55.0
+Intel Core i9-14900K,125.0
+Intel Core i9-14900KF,125.0
+Intel Core i9-14900KS,150.0
 Intel Core i9-7900X,140
 Intel Core i9-7900X X-series,140.0
 Intel Core i9-7920X,140

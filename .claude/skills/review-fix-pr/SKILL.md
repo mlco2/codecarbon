@@ -33,7 +33,7 @@ For each finding:
 
 1. Write the test, then the fix.
 2. Prove the test catches the bug: `git stash -q -- codecarbon; uv run pytest -q <test> ; git stash pop -q` must show it failing.
-3. Commit with the format hooks run first. Otherwise black rewrites files and the commit aborts:
+3. Commit : If you can't do a commit signature by yourself just commit without it. Use the format hooks run first. Otherwise black rewrites files and the commit aborts:
 
 ```bash
 git add -u; uv run pre-commit run >/dev/null 2>&1; git add -u
@@ -63,3 +63,9 @@ Write it at the repo root and add it to `.git/info/exclude` so it is never commi
 | A test that passes with and without the fix | Check step 3.2 for every test |
 | `pytest.approx(x)` on energies with a 1000 mJ baseline | `rel=1e-5` |
 | Counting warnings on all GPUs (fakes have 2) | Filter messages on `GPU 0` |
+
+## Message to reviewers
+
+Summary of the review and fixes, and any behaviour changes.
+
+If the PR is from a fork, give the command line to push back to the fork.

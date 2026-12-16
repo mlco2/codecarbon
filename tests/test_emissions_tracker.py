@@ -1,4 +1,6 @@
+import errno
 import json
+import logging
 import os
 import shutil
 import sys
@@ -13,7 +15,7 @@ import pandas as pd
 import requests
 import responses
 
-from codecarbon.core import electricitymaps_api
+from codecarbon.core.carbon_intensity import ElectricityMapsProvider
 from codecarbon.core.units import Energy, Power
 from codecarbon.emissions_tracker import (
     EmissionsTracker,
@@ -24,6 +26,7 @@ from codecarbon.emissions_tracker import (
 )
 from codecarbon.external.geography import CloudMetadata
 from codecarbon.output import BoAmpsOutput, CodeCarbonAPIOutput, OutputMethod
+from codecarbon.output_methods.logger import LoggerOutput
 from tests.fake_modules import pynvml as fake_pynvml
 from tests.testdata import (
     GEO_METADATA_CANADA,
@@ -55,7 +58,7 @@ else:
     )
 
 
-@mock.patch("codecarbon.core.gpu.pynvml", fake_pynvml)
+@mock.patch("codecarbon.core.gpu_nvidia.pynvml", fake_pynvml)
 @mock.patch("codecarbon.core.gpu.is_nvidia_system", return_value=True)
 @mock.patch("codecarbon.core.gpu.is_gpu_details_available", return_value=True)
 @mock.patch(
@@ -538,6 +541,294 @@ class TestCarbonTracker(unittest.TestCase):
         self.assertIsNone(boamps_handler._task)
         self.assertIsNone(boamps_handler._quality)
 
+    def test_run_id_with_api_output_is_never_none(
+        self,
+        mock_cli_setup,
+        mock_log_values,
+        mocked_get_gpu_details,
+        mocked_env_cloud_details,
+        mocked_get_gpu_utilization_list,
+        mocked_is_gpu_details_available,
+        mocked_is_nvidia_system,
+    ):
+        with (
+            mock.patch(
+                "codecarbon.output_methods.http.ApiClient._create_run"
+            ) as mock_create_run,
+            mock.patch("codecarbon.output_methods.http.ApiClient.add_emission"),
+        ):
+            tracker = EmissionsTracker(
+                output_dir=self.temp_path,
+                output_handlers=[],
+                output_methods=[OutputMethod.CSV, OutputMethod.API],
+                experiment_id="test-experiment-id",
+                api_key="test-api-key",
+            )
+            api_output = next(
+                handler
+                for handler in tracker._output_handlers
+                if isinstance(handler, CodeCarbonAPIOutput)
+            )
+
+            def create_run(experiment_id):
+                api_output.api.run_id = "run-created"
+                return "run-created"
+
+            mock_create_run.side_effect = create_run
+
+            self.assertIsNotNone(tracker.run_id)
+            tracker.run_id = "caller-provided"
+            self.assertEqual(tracker.run_id, "caller-provided")
+
+            tracker.start()
+            heavy_computation(1)
+            tracker.stop()
+
+        self.assertEqual(tracker.run_id, "run-created")
+        # ...and it is what got persisted, instead of the string "None".
+        emissions_df = pd.read_csv(self.emissions_file_path)
+        self.assertEqual(emissions_df["run_id"].iloc[0], "run-created")
+
+    def test_run_id_falls_back_to_uuid_when_api_run_creation_fails(
+        self,
+        mock_cli_setup,
+        mock_log_values,
+        mocked_get_gpu_details,
+        mocked_env_cloud_details,
+        mocked_get_gpu_utilization_list,
+        mocked_is_gpu_details_available,
+        mocked_is_nvidia_system,
+    ):
+        with (
+            mock.patch(
+                "codecarbon.output_methods.http.ApiClient._create_run",
+                side_effect=Exception("API is down"),
+            ),
+            mock.patch("codecarbon.output_methods.http.ApiClient.add_emission"),
+        ):
+            tracker = EmissionsTracker(
+                output_dir=self.temp_path,
+                output_handlers=[],
+                output_methods=[OutputMethod.CSV, OutputMethod.API],
+                experiment_id="test-experiment-id",
+                api_key="test-api-key",
+            )
+            local_run_id = tracker.run_id
+
+            with self.assertLogs("codecarbon", level="WARNING") as logs:
+                tracker.start()
+            self.assertTrue(any("using local run_id" in line for line in logs.output))
+            self.assertIsNotNone(tracker._start_time)
+
+            heavy_computation(1)
+            tracker.stop()
+
+        self.assertEqual(tracker.run_id, local_run_id)
+        emissions_df = pd.read_csv(self.emissions_file_path)
+        self.assertEqual(emissions_df["run_id"].iloc[0], str(local_run_id))
+
+    def test_run_id_syncs_when_api_recovers_after_start(
+        self,
+        mock_cli_setup,
+        mock_log_values,
+        mocked_get_gpu_details,
+        mocked_env_cloud_details,
+        mocked_get_gpu_utilization_list,
+        mocked_is_gpu_details_available,
+        mocked_is_nvidia_system,
+    ):
+        with (
+            mock.patch(
+                "codecarbon.output_methods.http.ApiClient._create_run"
+            ) as mock_create_run,
+            mock.patch("codecarbon.output_methods.http.ApiClient.add_emission"),
+        ):
+            tracker = EmissionsTracker(
+                output_dir=self.temp_path,
+                output_handlers=[],
+                output_methods=[OutputMethod.CSV, OutputMethod.API],
+                experiment_id="test-experiment-id",
+                api_key="test-api-key",
+            )
+            api_output = tracker._api_output
+
+            # API down at start(), back up at the first emission.
+            def create_run(experiment_id):
+                if mock_create_run.call_count == 1:
+                    raise Exception("API is down")
+                api_output.api.run_id = "run-created"
+                return "run-created"
+
+            mock_create_run.side_effect = create_run
+            tracker.start()
+            local_run_id = tracker.run_id
+            self.assertNotEqual(local_run_id, "run-created")
+
+            tracker.flush()
+            self.assertEqual(api_output.run_id, "run-created")
+            heavy_computation(1)
+            tracker.stop()
+
+        self.assertEqual(tracker.run_id, "run-created")
+        emissions_df = pd.read_csv(self.emissions_file_path)
+        # The flush() row that triggered the run creation carries it too.
+        self.assertEqual(list(emissions_df["run_id"]), ["run-created"] * 2)
+
+    def test_run_id_syncs_when_api_recovers_at_stop(
+        self,
+        mock_cli_setup,
+        mock_log_values,
+        mocked_get_gpu_details,
+        mocked_env_cloud_details,
+        mocked_get_gpu_utilization_list,
+        mocked_is_gpu_details_available,
+        mocked_is_nvidia_system,
+    ):
+        with (
+            mock.patch(
+                "codecarbon.output_methods.http.ApiClient._create_run"
+            ) as mock_create_run,
+            mock.patch("codecarbon.output_methods.http.ApiClient.add_emission"),
+        ):
+            tracker = EmissionsTracker(
+                output_dir=self.temp_path,
+                output_handlers=[],
+                output_methods=[OutputMethod.CSV, OutputMethod.API],
+                experiment_id="test-experiment-id",
+                api_key="test-api-key",
+            )
+            api_output = tracker._api_output
+
+            # API down at start(), back up only when stop() writes the record.
+            def create_run(experiment_id):
+                if mock_create_run.call_count == 1:
+                    raise Exception("API is down")
+                api_output.api.run_id = "run-created"
+                return "run-created"
+
+            mock_create_run.side_effect = create_run
+            tracker.start()
+            heavy_computation(1)
+            with self.assertLogs("codecarbon", level="WARNING") as logs:
+                tracker.stop()
+
+        self.assertTrue(any("API run created late" in line for line in logs.output))
+        self.assertEqual(tracker.run_id, "run-created")
+        emissions_df = pd.read_csv(self.emissions_file_path)
+        self.assertEqual(list(emissions_df["run_id"]), ["run-created"])
+
+    def test_run_id_uses_api_run_in_task_mode(
+        self,
+        mock_cli_setup,
+        mock_log_values,
+        mocked_get_gpu_details,
+        mocked_env_cloud_details,
+        mocked_get_gpu_utilization_list,
+        mocked_is_gpu_details_available,
+        mocked_is_nvidia_system,
+    ):
+        # start_task()/stop_task() without start(): the task records and the
+        # task file must carry the API run id, not a local one.
+        with (
+            mock.patch(
+                "codecarbon.output_methods.http.ApiClient._create_run"
+            ) as mock_create_run,
+            mock.patch("codecarbon.output_methods.http.ApiClient.add_emission"),
+        ):
+            tracker = EmissionsTracker(
+                output_dir=self.temp_path,
+                output_handlers=[],
+                output_methods=[OutputMethod.CSV, OutputMethod.API],
+                experiment_id="test-experiment-id",
+                api_key="test-api-key",
+            )
+            api_output = tracker._api_output
+
+            def create_run(experiment_id):
+                api_output.api.run_id = "run-created"
+                return "run-created"
+
+            mock_create_run.side_effect = create_run
+            tracker.start_task("task-1")
+            heavy_computation(1)
+            task_data = tracker.stop_task()
+            tracker.stop()
+
+        self.assertEqual(task_data.run_id, "run-created")
+        self.assertEqual(tracker.run_id, "run-created")
+        self.assertTrue(Path(self.temp_path, "emissions_base_run-created.csv").exists())
+
+    def test_task_mode_tries_api_run_creation_once_per_task(
+        self,
+        mock_cli_setup,
+        mock_log_values,
+        mocked_get_gpu_details,
+        mocked_env_cloud_details,
+        mocked_get_gpu_utilization_list,
+        mocked_is_gpu_details_available,
+        mocked_is_nvidia_system,
+    ):
+        # API down: each attempt is a blocking HTTP call (up to the timeout).
+        # start_task() tries once, a start_task() refused because a task is
+        # active does not try, and stop_task() does not try, so the attempt is
+        # not counted in the task duration.
+        with (
+            mock.patch(
+                "codecarbon.output_methods.http.ApiClient._create_run",
+                side_effect=Exception("API is down"),
+            ) as mock_create_run,
+            mock.patch("codecarbon.output_methods.http.ApiClient.add_emission"),
+        ):
+            tracker = EmissionsTracker(
+                output_dir=self.temp_path,
+                output_handlers=[],
+                output_methods=[OutputMethod.CSV, OutputMethod.API],
+                experiment_id="test-experiment-id",
+                api_key="test-api-key",
+            )
+            tracker.start_task("task-1")
+            self.assertEqual(mock_create_run.call_count, 1)
+            tracker.start_task("task-2")
+            self.assertEqual(mock_create_run.call_count, 1)
+            tracker.stop_task()
+            self.assertEqual(mock_create_run.call_count, 1)
+
+    def test_api_down_costs_one_run_creation_attempt_per_record(
+        self,
+        mock_cli_setup,
+        mock_log_values,
+        mocked_get_gpu_details,
+        mocked_env_cloud_details,
+        mocked_get_gpu_utilization_list,
+        mocked_is_gpu_details_available,
+        mocked_is_nvidia_system,
+    ):
+        # The tracker tries before building the record, so the API output must
+        # not try again when it emits that record.
+        with (
+            mock.patch(
+                "codecarbon.output_methods.http.ApiClient._create_run",
+                side_effect=Exception("API is down"),
+            ) as mock_create_run,
+            mock.patch(
+                "codecarbon.output_methods.http.ApiClient.add_emission"
+            ) as mock_add_emission,
+        ):
+            tracker = EmissionsTracker(
+                output_dir=self.temp_path,
+                output_handlers=[],
+                output_methods=[OutputMethod.CSV, OutputMethod.API],
+                experiment_id="test-experiment-id",
+                api_key="test-api-key",
+            )
+            tracker.start()
+            self.assertEqual(mock_create_run.call_count, 1)
+            tracker.flush()
+            self.assertEqual(mock_create_run.call_count, 2)
+            tracker.stop()
+            self.assertEqual(mock_create_run.call_count, 3)
+        mock_add_emission.assert_not_called()
+
     def test_default_output_methods_is_csv(
         self,
         mock_cli_setup,
@@ -605,6 +896,380 @@ class TestCarbonTracker(unittest.TestCase):
                 isinstance(handler, CodeCarbonAPIOutput)
                 for handler in tracker._output_handlers
             )
+        )
+
+    def test_live_output_file_enables_interval_file_output(
+        self,
+        mock_cli_setup,
+        mock_log_values,
+        mocked_get_gpu_details,
+        mocked_env_cloud_details,
+        mocked_get_gpu_utilization_list,
+        mocked_is_gpu_details_available,
+        mocked_is_nvidia_system,
+    ):
+        from codecarbon.output_methods.emissions_data import EmissionsData
+        from codecarbon.output_methods.file import FileOutput
+
+        tracker = EmissionsTracker(
+            output_dir=self.temp_path,
+            output_handlers=[],
+            output_methods=[OutputMethod.CSV],
+            live_output_file="interval_emissions.csv",
+            api_call_interval=1,
+            measure_power_secs=1,
+            allow_multiple_runs=True,
+        )
+
+        live_handlers = [
+            h
+            for h in tracker._output_handlers
+            if isinstance(h, FileOutput) and h.enable_live_out
+        ]
+        self.assertEqual(len(live_handlers), 1)
+        self.assertEqual(live_handlers[0].output_file_name, "interval_emissions.csv")
+
+        sample = EmissionsData(
+            timestamp="2023-01-01T00:00:00",
+            project_name="project_foo",
+            run_id=str(tracker.run_id),
+            experiment_id="test_experiment_id",
+            duration=10,
+            emissions=0.5,
+            emissions_rate=0.05,
+            cpu_power=20,
+            gpu_power=30,
+            ram_power=5,
+            cpu_energy=200,
+            gpu_energy=300,
+            ram_energy=50,
+            energy_consumed=550,
+            water_consumed=0.1,
+            country_name="Testland",
+            country_iso_code="TS",
+            region="Test Region",
+            cloud_provider="N/A",
+            cloud_region="N/A",
+            os="TestOS",
+            python_version="3.8",
+            codecarbon_version="2.0",
+            cpu_count=4,
+            cpu_model="Test CPU",
+            gpu_count=1,
+            gpu_model="Test GPU",
+            longitude=0,
+            latitude=0,
+            ram_total_size=16,
+            tracking_mode="machine",
+            on_cloud="N",
+            pue=1.0,
+            wue=0.0,
+        )
+        for handler in tracker._output_handlers:
+            handler.live_out(sample, sample)
+            handler.live_out(sample, sample)
+
+        interval_path = self.temp_path / "interval_emissions.csv"
+        self.assertTrue(interval_path.exists())
+        df = pd.read_csv(interval_path)
+        self.assertEqual(len(df), 2)
+
+        # Default emissions.csv stays final-only (live_out is a no-op).
+        self.assertFalse(self.emissions_file_path.exists())
+
+    def test_live_output_file_auto_uses_run_id(
+        self,
+        mock_cli_setup,
+        mock_log_values,
+        mocked_get_gpu_details,
+        mocked_env_cloud_details,
+        mocked_get_gpu_utilization_list,
+        mocked_is_gpu_details_available,
+        mocked_is_nvidia_system,
+    ):
+        from codecarbon.output_methods.file import FileOutput
+
+        tracker = EmissionsTracker(
+            output_dir=self.temp_path,
+            output_handlers=[],
+            output_methods=[OutputMethod.CSV],
+            live_output_file="auto",
+            allow_multiple_runs=True,
+        )
+
+        expected = f"emissions_{tracker.run_id}.csv"
+        live_handlers = [
+            h
+            for h in tracker._output_handlers
+            if isinstance(h, FileOutput) and h.enable_live_out
+        ]
+        self.assertEqual(len(live_handlers), 1)
+        self.assertEqual(live_handlers[0].output_file_name, expected)
+
+    def test_live_output_file_same_as_output_file_enables_live_on_primary(
+        self,
+        mock_cli_setup,
+        mock_log_values,
+        mocked_get_gpu_details,
+        mocked_env_cloud_details,
+        mocked_get_gpu_utilization_list,
+        mocked_is_gpu_details_available,
+        mocked_is_nvidia_system,
+    ):
+        from codecarbon.output_methods.file import FileOutput
+
+        tracker = EmissionsTracker(
+            output_dir=self.temp_path,
+            output_handlers=[],
+            output_methods=[OutputMethod.CSV],
+            output_file="emissions.csv",
+            live_output_file="emissions.csv",
+            allow_multiple_runs=True,
+        )
+
+        file_handlers = [
+            h for h in tracker._output_handlers if isinstance(h, FileOutput)
+        ]
+        self.assertEqual(len(file_handlers), 1)
+        self.assertTrue(file_handlers[0].enable_live_out)
+
+    def test_live_output_file_empty_string_uses_run_id(
+        self,
+        mock_cli_setup,
+        mock_log_values,
+        mocked_get_gpu_details,
+        mocked_env_cloud_details,
+        mocked_get_gpu_utilization_list,
+        mocked_is_gpu_details_available,
+        mocked_is_nvidia_system,
+    ):
+        from codecarbon.output_methods.file import FileOutput
+
+        tracker = EmissionsTracker(
+            output_dir=self.temp_path,
+            output_handlers=[],
+            output_methods=[OutputMethod.CSV],
+            live_output_file="",
+            allow_multiple_runs=True,
+        )
+
+        expected = f"emissions_{tracker.run_id}.csv"
+        live_handlers = [
+            h
+            for h in tracker._output_handlers
+            if isinstance(h, FileOutput) and h.enable_live_out
+        ]
+        self.assertEqual(len(live_handlers), 1)
+        self.assertEqual(live_handlers[0].output_file_name, expected)
+
+    def test_live_output_file_default_keeps_csv_final_only(
+        self,
+        mock_cli_setup,
+        mock_log_values,
+        mocked_get_gpu_details,
+        mocked_env_cloud_details,
+        mocked_get_gpu_utilization_list,
+        mocked_is_gpu_details_available,
+        mocked_is_nvidia_system,
+    ):
+        from codecarbon.output_methods.file import FileOutput
+
+        tracker = EmissionsTracker(
+            output_dir=self.temp_path,
+            output_handlers=[],
+            output_methods=[OutputMethod.CSV],
+            allow_multiple_runs=True,
+        )
+
+        file_handlers = [
+            h for h in tracker._output_handlers if isinstance(h, FileOutput)
+        ]
+        self.assertEqual(len(file_handlers), 1)
+        self.assertFalse(file_handlers[0].enable_live_out)
+
+    def test_live_output_file_without_csv_method_still_enables_interval_file(
+        self,
+        mock_cli_setup,
+        mock_log_values,
+        mocked_get_gpu_details,
+        mocked_env_cloud_details,
+        mocked_get_gpu_utilization_list,
+        mocked_is_gpu_details_available,
+        mocked_is_nvidia_system,
+    ):
+        from codecarbon.output_methods.file import FileOutput
+
+        tracker = EmissionsTracker(
+            output_dir=self.temp_path,
+            output_handlers=[],
+            output_methods=[],
+            live_output_file="interval_only.csv",
+            allow_multiple_runs=True,
+        )
+
+        live_handlers = [
+            h
+            for h in tracker._output_handlers
+            if isinstance(h, FileOutput) and h.enable_live_out
+        ]
+        self.assertEqual(len(live_handlers), 1)
+        self.assertEqual(live_handlers[0].output_file_name, "interval_only.csv")
+
+    def test_live_output_file_auto_file_is_named_after_the_api_run_id(
+        self,
+        mock_cli_setup,
+        mock_log_values,
+        mocked_get_gpu_details,
+        mocked_env_cloud_details,
+        mocked_get_gpu_utilization_list,
+        mocked_is_gpu_details_available,
+        mocked_is_nvidia_system,
+    ):
+        # start() replaces the local run_id by the API run id, after the
+        # output handlers were built: the "auto" file must follow it.
+        with (
+            mock.patch(
+                "codecarbon.output_methods.http.ApiClient._create_run"
+            ) as mock_create_run,
+            mock.patch("codecarbon.output_methods.http.ApiClient.add_emission"),
+        ):
+            tracker = EmissionsTracker(
+                output_dir=self.temp_path,
+                output_handlers=[],
+                output_methods=[OutputMethod.API],
+                experiment_id="test-experiment-id",
+                api_key="test-api-key",
+                live_output_file="auto",
+                allow_multiple_runs=True,
+            )
+            local_run_id = tracker.run_id
+            api_output = tracker._api_output
+
+            def create_run(experiment_id):
+                api_output.api.run_id = "api-run-id"
+                return "api-run-id"
+
+            mock_create_run.side_effect = create_run
+
+            tracker.start()
+            tracker.flush()
+            tracker.stop()
+
+        self.assertFalse((self.temp_path / f"emissions_{local_run_id}.csv").exists())
+        df = pd.read_csv(self.temp_path / "emissions_api-run-id.csv")
+        self.assertEqual(len(df), 2)
+        self.assertEqual(set(df["run_id"]), {"api-run-id"})
+
+    def test_live_output_file_failed_write_does_not_stop_other_live_outputs(
+        self,
+        mock_cli_setup,
+        mock_log_values,
+        mocked_get_gpu_details,
+        mocked_env_cloud_details,
+        mocked_get_gpu_utilization_list,
+        mocked_is_gpu_details_available,
+        mocked_is_nvidia_system,
+    ):
+        from codecarbon.output_methods.file import FileOutput
+
+        other_handler = mock.MagicMock()
+        tracker = EmissionsTracker(
+            output_dir=self.temp_path,
+            output_handlers=[],
+            output_methods=[OutputMethod.CSV],
+            live_output_file="emissions.csv",
+            api_call_interval=1,
+            allow_multiple_runs=True,
+        )
+        # The CSV handler comes first, as with output_methods=[CSV, API].
+        tracker._output_handlers.append(other_handler)
+        tracker.start()
+        other_handler.live_out.reset_mock()
+        with mock.patch.object(
+            FileOutput, "out", side_effect=PermissionError("file locked")
+        ):
+            with self.assertLogs("codecarbon", level="ERROR") as logs:
+                tracker._measure_power_and_energy()
+        tracker._scheduler.stop()
+        tracker._scheduler_monitor_power.stop()
+
+        other_handler.live_out.assert_called_once()
+        self.assertEqual(tracker._measure_occurrence, 0)
+        self.assertIn("file locked", "\n".join(logs.output))
+
+    def test_live_output_file_same_file_spelled_differently_is_one_handler(
+        self,
+        mock_cli_setup,
+        mock_log_values,
+        mocked_get_gpu_details,
+        mocked_env_cloud_details,
+        mocked_get_gpu_utilization_list,
+        mocked_is_gpu_details_available,
+        mocked_is_nvidia_system,
+    ):
+        from codecarbon.output_methods.file import FileOutput
+
+        tracker = EmissionsTracker(
+            output_dir=self.temp_path,
+            output_handlers=[],
+            output_methods=[OutputMethod.CSV],
+            live_output_file="./emissions.csv",
+            allow_multiple_runs=True,
+        )
+
+        file_handlers = [
+            h for h in tracker._output_handlers if isinstance(h, FileOutput)
+        ]
+        self.assertEqual(len(file_handlers), 1)
+        self.assertTrue(file_handlers[0].enable_live_out)
+
+    def test_live_output_file_interval_file_does_not_write_task_files(
+        self,
+        mock_cli_setup,
+        mock_log_values,
+        mocked_get_gpu_details,
+        mocked_env_cloud_details,
+        mocked_get_gpu_utilization_list,
+        mocked_is_gpu_details_available,
+        mocked_is_nvidia_system,
+    ):
+        tracker = EmissionsTracker(
+            output_dir=self.temp_path,
+            output_handlers=[],
+            output_methods=[],
+            live_output_file="interval.csv",
+            allow_multiple_runs=True,
+        )
+        tracker.start_task("my_task")
+        tracker.stop_task()
+        tracker.flush()
+
+        self.assertEqual(
+            sorted(p.name for p in self.temp_path.iterdir()), ["interval.csv"]
+        )
+
+    def test_live_output_file_warns_when_live_outputs_are_disabled(
+        self,
+        mock_cli_setup,
+        mock_log_values,
+        mocked_get_gpu_details,
+        mocked_env_cloud_details,
+        mocked_get_gpu_utilization_list,
+        mocked_is_gpu_details_available,
+        mocked_is_nvidia_system,
+    ):
+        with self.assertLogs("codecarbon", level="WARNING") as logs:
+            EmissionsTracker(
+                output_dir=self.temp_path,
+                output_handlers=[],
+                output_methods=[],
+                live_output_file="interval.csv",
+                api_call_interval=-1,
+                allow_multiple_runs=True,
+            )
+
+        self.assertTrue(
+            any("api_call_interval" in line for line in logs.output), logs.output
         )
 
     def test_output_methods_parsed_from_config_string(
@@ -739,7 +1404,9 @@ class TestCarbonTracker(unittest.TestCase):
         def dummy_train_model():
             return 42
 
-        self.assertRaises(Exception, dummy_train_model)
+        # THEN the missing country is logged and the function runs untracked
+        with self.assertLogs("codecarbon", level="ERROR"):
+            self.assertEqual(dummy_train_model(), 42)
 
     def test_decorator_OFFLINE_WITH_LOC_ARGS(
         self,
@@ -1278,6 +1945,45 @@ class TestCarbonTracker(unittest.TestCase):
                 scheduler_warning_found, "Expected scheduler warning was not found"
             )
 
+    @mock.patch("codecarbon.emissions_tracker.logger")
+    def test_logger_output_warns_and_skips_without_logging_logger(
+        self,
+        mock_logger,
+        mock_cli_setup,
+        mock_log_values,
+        mocked_get_gpu_details,
+        mocked_env_cloud_details,
+        mocked_get_gpu_utilization_list,
+        mocked_is_gpu_details_available,
+        mocked_is_nvidia_system,
+    ):
+        tracker = EmissionsTracker(
+            project_name=self.project_name,
+            output_methods=["logger"],
+        )
+
+        self.assertNotIn(None, tracker._output_handlers)
+        warnings = [str(c.args[0]) for c in mock_logger.warning.call_args_list]
+        self.assertTrue(any("logging_logger" in w for w in warnings))
+
+    def test_logger_output_succeeds_with_logging_logger(
+        self,
+        mock_cli_setup,
+        mock_log_values,
+        mocked_get_gpu_details,
+        mocked_env_cloud_details,
+        mocked_get_gpu_utilization_list,
+        mocked_is_gpu_details_available,
+        mocked_is_nvidia_system,
+    ):
+        my_logger = logging.getLogger("test_logger_output")
+        tracker = EmissionsTracker(
+            project_name=self.project_name,
+            output_methods=["logger"],
+            logging_logger=LoggerOutput(my_logger),
+        )
+        self.assertIsNotNone(tracker)
+
     def test_get_detected_hardware(
         self,
         mock_cli_setup,
@@ -1301,7 +2007,7 @@ class TestCarbonTracker(unittest.TestCase):
 
     @mock.patch("codecarbon.emissions_tracker.EmissionsTracker._get_geo_metadata")
     @mock.patch("codecarbon.emissions_tracker.EmissionsTracker._get_cloud_metadata")
-    @mock.patch("codecarbon.core.electricitymaps_api.requests.get")
+    @mock.patch("codecarbon.core.carbon_intensity.electricitymaps.requests.get")
     @mock.patch("codecarbon.core.resource_tracker.ResourceTracker")
     @mock.patch(
         "codecarbon.emissions_tracker.BaseEmissionsTracker.get_detected_hardware"
@@ -1324,8 +2030,8 @@ class TestCarbonTracker(unittest.TestCase):
         mocked_is_nvidia_system,
     ):
         # Setup mocks
-        electricitymaps_api.reset_cache()
-        self.addCleanup(electricitymaps_api.reset_cache)
+        ElectricityMapsProvider.reset_cache()
+        self.addCleanup(ElectricityMapsProvider.reset_cache)
         mock_geo.return_value = mock.MagicMock(
             latitude=1.0,
             longitude=1.0,
@@ -1382,7 +2088,7 @@ class TestCarbonTracker(unittest.TestCase):
 
         # Step 2: drop the cache so this tick sees a fresh intensity, as it
         # would once the TTL expires. This test is about cumulating deltas.
-        electricitymaps_api.reset_cache()
+        ElectricityMapsProvider.reset_cache()
         tracker._measure_power_and_energy()
         # total_energy = 2.0, delta_energy = 1.0, intensity = 200 => delta_emissions = 0.2 kg
         # total_emissions = 0.3 kg
@@ -1390,7 +2096,7 @@ class TestCarbonTracker(unittest.TestCase):
         self.assertAlmostEqual(data2.emissions, 0.3)
 
         # Step 3
-        electricitymaps_api.reset_cache()
+        ElectricityMapsProvider.reset_cache()
         tracker._measure_power_and_energy()
         # total_energy = 3.0, delta_energy = 1.0, intensity = 300 => delta_emissions = 0.3 kg
         # total_emissions = 0.6 kg
@@ -1424,3 +2130,59 @@ def test_caller_stacklevel_falls_back_when_no_frame_is_outside_codecarbon():
     # Every frame looks like codecarbon code, so no caller can be found.
     with mock.patch("codecarbon.emissions_tracker._PACKAGE_DIR", ""):
         assert _caller_stacklevel() == 2
+
+
+class TestConstructorFailureReleasesLock(unittest.TestCase):
+    """A constructor failure with allow_multiple_runs=False must release the
+    lock it acquired, so a subsequent tracker can still start."""
+
+    def setUp(self) -> None:
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.lockfile_path = Path(self.temp_dir.name) / ".codecarbon.lock"
+        patcher_lock = mock.patch("codecarbon.lock.LOCKFILE", str(self.lockfile_path))
+        patcher_lock.start()
+        self.addCleanup(patcher_lock.stop)
+
+        patcher_conf = mock.patch(
+            "builtins.open", new_callable=get_custom_mock_open(empty_conf, empty_conf)
+        )
+        patcher_conf.start()
+        self.addCleanup(patcher_conf.stop)
+
+    def test_constructor_failure_releases_lock(self):
+        # A bogus tracking_mode makes __init__ raise after the lock is
+        # acquired in _configure_multiple_runs().
+        with self.assertRaises(ValueError):
+            EmissionsTracker(
+                tracking_mode="not-a-real-mode",
+                allow_multiple_runs=False,
+                save_to_file=False,
+            )
+
+        self.assertFalse(
+            self.lockfile_path.exists(),
+            "constructor failure must release the lock file",
+        )
+
+        # A second tracker can now start without hitting the lock.
+        tracker = EmissionsTracker(
+            allow_multiple_runs=False,
+            save_to_file=False,
+        )
+        self.addCleanup(tracker._lock.release)
+        self.assertTrue(self.lockfile_path.exists())
+
+    def test_lock_release_error_does_not_hide_constructor_error(self):
+        # If the lock file cannot be removed, the caller must still get the
+        # constructor error, not the release error.
+        with mock.patch(
+            "codecarbon.lock.os.remove",
+            side_effect=PermissionError(errno.EACCES, "cannot remove lock"),
+        ):
+            with self.assertRaises(ValueError):
+                EmissionsTracker(
+                    tracking_mode="not-a-real-mode",
+                    allow_multiple_runs=False,
+                    save_to_file=False,
+                )
+        self.lockfile_path.unlink(missing_ok=True)
