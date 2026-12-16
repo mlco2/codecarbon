@@ -24,7 +24,7 @@ from codecarbon.core.rapl import (
     find_mirrored_counters,
 )
 from codecarbon.core.units import Time
-from codecarbon.core.util import count_cpus, detect_cpu_model
+from codecarbon.core.util import count_available_cpus, detect_cpu_model
 from codecarbon.external.logger import logger
 
 if TYPE_CHECKING:
@@ -1120,8 +1120,8 @@ class TDP:
                 _TROUBLESHOOTING_URL,
             )
             if is_psutil_available():
-                # Count thread of the CPU
-                threads = count_cpus()
+                # Count the threads this process may use
+                threads = count_available_cpus()
                 estimated_tdp = threads * DEFAULT_POWER_PER_CORE
                 logger.warning(
                     f"We will use the default power consumption of {DEFAULT_POWER_PER_CORE} W per thread for your {threads} CPU, so {estimated_tdp}W."

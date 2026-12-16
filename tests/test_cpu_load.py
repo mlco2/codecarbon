@@ -382,3 +382,42 @@ class TestCPULoad(unittest.TestCase):
 
         # 0.5 s of CPU time over 1 s of wall time, normalized by the core count
         self.assertAlmostEqual(power.W, 100 * 50 / cpu._cpu_count / 100)
+
+    def test_process_mode_known_tdp_uses_host_thread_count(
+        self,
+        mocked_is_psutil_available,
+        mocked_is_powergadget_available,
+        mocked_is_rapl_available,
+    ):
+        """A container limit must not shrink the divisor of the socket TDP in
+        process mode: 2 busy cores on a 64-thread, 280 W host stay 8.75 W."""
+        with (
+            mock.patch("codecarbon.core.util.SLURM_JOB_ID", None),
+            mock.patch("codecarbon.core.util.psutil.cpu_count", return_value=64),
+            mock.patch("codecarbon.core.util._affinity_cpu_count", return_value=2),
+            mock.patch("codecarbon.core.util._cgroup_cpu_limit", return_value=2.0),
+        ):
+            from codecarbon.core.util import count_available_cpus
+
+            assert count_available_cpus() == 2
+            cpu = CPU.from_utils(
+                None,
+                MODE_CPU_LOAD,
+                "Intel(R) Core(TM) i7-7600U CPU @ 2.80GHz",
+                280,
+                tracking_mode="process",
+            )
+            with (
+                mock.patch.object(
+                    cpu, "_get_process_cpu_times", side_effect=[{1: 10.0}, {1: 12.0}]
+                ),
+                mock.patch(
+                    "codecarbon.external.hardware.time.time",
+                    side_effect=[100.0, 101.0],
+                ),
+            ):
+                cpu.start()
+                power = cpu._get_power_from_cpu_load()
+
+        self.assertEqual(cpu._cpu_count, 64)
+        self.assertAlmostEqual(power.W, 8.75)

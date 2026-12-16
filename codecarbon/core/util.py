@@ -181,6 +181,7 @@ def _cgroup_cpu_limit(proc_cgroup="/proc/self/cgroup", cgroup_root="/sys/fs/cgro
     except OSError:
         return None
 
+    root = os.path.normpath(cgroup_root)
     limits = []
 
     for line in lines:
@@ -192,53 +193,70 @@ def _cgroup_cpu_limit(proc_cgroup="/proc/self/cgroup", cgroup_root="/sys/fs/cgro
         controllers, path = parts[1], parts[2]
 
         if not controllers:
-            mounts = [cgroup_root]
+            mounts = [root]
             v2 = True
         elif "cpu" in controllers.split(","):
-            mounts = [
-                os.path.join(cgroup_root, name)
-                for name in ("cpu", "cpu,cpuacct", "cpuacct,cpu")
-            ]
+            mounts = []
+            for name in ("cpu", "cpu,cpuacct", "cpuacct,cpu"):
+                mount = os.path.realpath(os.path.join(root, name))
+                if mount not in mounts:
+                    mounts.append(mount)
             v2 = False
         else:
             continue
 
         for mount in mounts:
-            relative_path = path.strip("/")
+            cgroup_dir = os.path.normpath(os.path.join(mount, path.lstrip("/")))
+
+            if os.path.commonpath([mount, cgroup_dir]) != mount:
+                cgroup_dir = mount
 
             while True:
-                limit = _read_cgroup_cpu_limit(os.path.join(mount, relative_path), v2)
+                limit = _read_cgroup_cpu_limit(cgroup_dir, v2)
 
                 if limit is not None:
                     limits.append(limit)
 
-                if not relative_path:
+                if cgroup_dir == mount:
                     break
 
-                relative_path = os.path.dirname(relative_path)
+                cgroup_dir = os.path.dirname(cgroup_dir)
 
     return min(limits) if limits else None
 
 
+def _affinity_cpu_count():
+    if hasattr(os, "sched_getaffinity"):
+        try:
+            return len(os.sched_getaffinity(0))
+        except OSError:
+            pass
+
+    try:
+        return len(psutil.Process().cpu_affinity())
+    except (AttributeError, psutil.Error, OSError):
+        return None
+
+
+def count_available_cpus() -> int:
+    cpu_count = count_cpus()
+
+    affinity_count = _affinity_cpu_count()
+
+    if affinity_count:
+        cpu_count = min(cpu_count, affinity_count)
+
+    cpu_quota = _cgroup_cpu_limit()
+
+    if cpu_quota is not None:
+        cpu_count = min(cpu_count, math.ceil(cpu_quota))
+
+    return max(1, cpu_count)
+
+
 def count_cpus() -> int:
     if SLURM_JOB_ID is None:
-        cpu_count = None
-
-        if hasattr(os, "sched_getaffinity"):
-            try:
-                cpu_count = len(os.sched_getaffinity(0))
-            except OSError:
-                pass
-
-        if not cpu_count:
-            cpu_count = psutil.cpu_count()
-
-        cpu_quota = _cgroup_cpu_limit()
-
-        if cpu_quota is not None and cpu_count:
-            cpu_count = max(1, min(cpu_count, math.ceil(cpu_quota)))
-
-        return cpu_count
+        return psutil.cpu_count()
 
     try:
         logger.debug(
