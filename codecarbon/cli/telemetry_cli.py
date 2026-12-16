@@ -17,11 +17,13 @@ from codecarbon.cli.cli_utils import (
 from codecarbon.core.config import (
     _config_file_paths,
     get_hierarchical_config,
+    get_hierarchical_config_with_sources,
     read_config_file,
 )
 from codecarbon.core.telemetry.schemas import TelemetryLevel
 from codecarbon.core.telemetry.settings import (
     DEFAULT_TELEMETRY_LEVEL,
+    TELEMETRY_LEVEL_CONFIG_KEY,
     TelemetrySettings,
     parse_telemetry_level,
 )
@@ -93,6 +95,35 @@ def write_telemetry_level(path: Path, level: str) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("[codecarbon]\n", encoding="utf-8")
     overwrite_local_config("telemetry_level", level, path=path)
+
+
+def warn_if_level_overridden(path: Path, level: str) -> None:
+    """Warn when the level just written to ``path`` is not the one in effect.
+
+    A local ``./.codecarbon.config`` overrides the global file, and
+    ``CODECARBON_TELEMETRY_LEVEL`` overrides both, so saving an opt-out in the
+    global file alone can leave telemetry on.
+
+    Args:
+        path: Config file ``level`` was written to.
+        level: Validated tier value just written.
+    """
+    conf, sources = get_hierarchical_config_with_sources()
+    resolved = TelemetrySettings.resolve(external_conf=conf).level.value
+    if resolved == level:
+        return
+    source = sources.get(TELEMETRY_LEVEL_CONFIG_KEY)
+    if source is None:
+        reason = (
+            f"{path} is not read by EmissionsTracker, which only reads "
+            "~/.codecarbon.config, ./.codecarbon.config and CODECARBON_* variables"
+        )
+    else:
+        reason = (
+            f"{source} sets telemetry_level = "
+            f"{conf[TELEMETRY_LEVEL_CONFIG_KEY]!r}, which takes precedence"
+        )
+    print(f"[yellow]Warning:[/yellow] telemetry is still {resolved!r} here: {reason}.")
 
 
 def print_telemetry_status(config_path: Optional[Path] = None) -> None:
@@ -197,6 +228,7 @@ def run_telemetry_interactive(config: Optional[Path] = None) -> None:
     level = normalize_telemetry_level(level)
     write_telemetry_level(path, level)
     print(f"[green]Saved[/green] telemetry_level = {level} in {path}")
+    warn_if_level_overridden(path, level)
 
 
 @telemetry_app.callback(invoke_without_command=True)
@@ -256,3 +288,4 @@ def set_level(
     normalized = normalize_telemetry_level(level)
     write_telemetry_level(path, normalized)
     print(f"[green]Saved[/green] telemetry_level = {normalized} in {path}")
+    warn_if_level_overridden(path, normalized)

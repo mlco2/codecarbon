@@ -63,6 +63,76 @@ def test_telemetry_set_without_config_writes_global_not_local(tmp_path, monkeypa
     assert not local_path.exists()
 
 
+@pytest.fixture
+def home_and_work(tmp_path, monkeypatch):
+    """Isolated $HOME and working directory, with no telemetry env var."""
+    home = tmp_path / "home"
+    home.mkdir()
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.chdir(work)
+    monkeypatch.setattr(Path, "home", lambda: home)
+    monkeypatch.delenv("CODECARBON_TELEMETRY_LEVEL", raising=False)
+    return home, work
+
+
+def test_telemetry_set_warns_when_local_config_overrides(home_and_work):
+    """An opt-out saved in the global file must not report silent success
+    when ./.codecarbon.config keeps telemetry on."""
+    _, work = home_and_work
+    local_path = work / ".codecarbon.config"
+    local_path.write_text("[codecarbon]\ntelemetry_level = minimal\n")
+
+    result = CliRunner().invoke(telemetry_app, ["set", "disabled"])
+
+    assert result.exit_code == 0
+    assert "Warning" in result.output
+    assert "still 'minimal'" in result.output
+    assert str(local_path) in result.output.replace("\n", "")
+
+
+def test_telemetry_set_warns_when_env_var_overrides(home_and_work, monkeypatch):
+    monkeypatch.setenv("CODECARBON_TELEMETRY_LEVEL", "minimal")
+
+    result = CliRunner().invoke(telemetry_app, ["set", "disabled"])
+
+    assert result.exit_code == 0
+    assert "still 'minimal'" in result.output
+    assert "CODECARBON_TELEMETRY_LEVEL" in result.output
+
+
+def test_telemetry_set_warns_when_config_file_is_not_read(home_and_work, tmp_path):
+    other = tmp_path / "elsewhere.config"
+
+    result = CliRunner().invoke(
+        telemetry_app, ["set", "disabled", "--config", str(other)]
+    )
+
+    assert result.exit_code == 0
+    assert "still 'minimal'" in result.output
+    assert "is not read" in result.output
+
+
+def test_telemetry_set_no_warning_when_level_takes_effect(home_and_work):
+    result = CliRunner().invoke(telemetry_app, ["set", "disabled"])
+
+    assert result.exit_code == 0
+    assert "Warning" not in result.output
+
+
+def test_telemetry_interactive_warns_when_overridden(home_and_work, monkeypatch):
+    home, _ = home_and_work
+    monkeypatch.setenv("CODECARBON_TELEMETRY_LEVEL", "minimal")
+    with patch("codecarbon.cli.telemetry_cli.questionary.select") as select:
+        select.return_value.ask.return_value = "disabled"
+        result = CliRunner().invoke(
+            telemetry_app, ["--config", str(home / ".codecarbon.config")]
+        )
+
+    assert result.exit_code == 0
+    assert "CODECARBON_TELEMETRY_LEVEL" in result.output
+
+
 def test_telemetry_status_reports_stored_level():
     runner = CliRunner()
     with tempfile.TemporaryDirectory() as tmp:
@@ -339,3 +409,65 @@ def test_ask_telemetry_level_once_writes_nothing(tmp_path, conf, answer):
         mock_select.return_value.ask.return_value = answer
         ask_telemetry_level_once()
     assert not global_path.exists()
+
+
+class _UnreachableApi:
+    """Stops the config wizard at its first API call."""
+
+    def __init__(self, *args, **kwargs):
+        pass
+
+    def set_access_token(self, token):
+        pass
+
+    def get_list_organizations(self):
+        raise RuntimeError("no API in tests")
+
+
+@pytest.fixture
+def config_wizard(home_and_work, monkeypatch):
+    """Run `codecarbon config` with no API; the telemetry prompt answers
+    `disabled` into the global file, like ask_telemetry_level_once does."""
+    home, _ = home_and_work
+    monkeypatch.setattr("codecarbon.cli.auth.get_access_token", lambda: "token")
+    monkeypatch.setattr("codecarbon.core.api_client.ApiClient", _UnreachableApi)
+    asked = []
+
+    def fake_ask():
+        asked.append(True)
+        write_telemetry_level(home / ".codecarbon.config", "disabled")
+
+    monkeypatch.setattr(cli_main, "ask_telemetry_level_once", fake_ask)
+    return home, asked
+
+
+def test_config_first_run_keeps_telemetry_answer(config_wizard):
+    """On a first run the telemetry answer must not make the wizard see an
+    'existing' global config, nor be erased when it creates that file."""
+    home, asked = config_wizard
+
+    # Accept the default config path, then the default API endpoint.
+    result = CliRunner().invoke(cli_main.codecarbon, ["config"], input="\n\n")
+
+    assert asked == [True]
+    assert "Existing global config file found" not in result.output
+    content = (home / ".codecarbon.config").read_text()
+    assert "telemetry_level = disabled" in content
+    assert "api_endpoint" in content
+
+
+def test_config_keeping_existing_file_still_asks_telemetry(config_wizard):
+    home, asked = config_wizard
+    (home / ".codecarbon.config").write_text("[codecarbon]\n")
+
+    with (
+        patch.object(cli_main, "show_config"),
+        patch.object(
+            cli_main, "questionary_prompt", return_value="~/.codecarbon.config"
+        ),
+    ):
+        result = CliRunner().invoke(cli_main.codecarbon, ["config"], input="n\n")
+
+    assert result.exit_code == 0
+    assert "Using already existing global config file" in result.output
+    assert asked == [True]
