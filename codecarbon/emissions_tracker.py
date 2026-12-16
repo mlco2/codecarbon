@@ -29,6 +29,7 @@ from codecarbon.core.slurm import warn_on_multi_rank_double_counting
 from codecarbon.core.telemetry import Telemetry
 from codecarbon.core.telemetry.schemas import TelemetryLevel
 from codecarbon.core.telemetry.settings import TelemetrySettings
+from codecarbon.core.tracking_mode import TrackingMode
 from codecarbon.core.units import Energy, Power, Time, Water
 from codecarbon.core.util import count_cpus, count_physical_cpus, suppress
 from codecarbon.external.hardware import CPU, GPU, AppleSiliconChip, Raspberry
@@ -87,6 +88,26 @@ def _caller_stacklevel() -> int:
 #      python-distinguish-default-argument-and-argument-provided-with-default-value
 
 _sentinel = object()
+
+
+def _release_lock_on_error(init: Callable) -> Callable:
+    """Release the run lock if ``__init__`` fails after acquiring it, so a
+    failed construction does not block the next tracker."""
+
+    @wraps(init)
+    def wrapper(self, *args, **kwargs):
+        try:
+            init(self, *args, **kwargs)
+        except Exception:
+            if getattr(self, "_lock", None) is not None:
+                try:
+                    self._lock.release()
+                except Exception as release_error:
+                    # Keep the constructor error as the one the caller sees.
+                    logger.warning(f"Could not release the lock: {release_error}")
+            raise
+
+    return wrapper
 
 
 class BaseEmissionsTracker(ABC):
@@ -235,6 +256,7 @@ class BaseEmissionsTracker(ABC):
                 "Please update your config to use 'electricitymaps_api_token' instead."
             )
             self._electricitymaps_api_token = old_token
+            self._conf["electricitymaps_api_token"] = old_token
 
     def _resolve_output_methods(
         self,
@@ -411,13 +433,13 @@ class BaseEmissionsTracker(ABC):
     def _ensure_emissions_engine(self) -> None:
         if self._emissions is not None:
             return
+        from codecarbon.core.carbon_intensity import build_providers
         from codecarbon.core.emissions import Emissions
 
         self._emissions = Emissions(
             self._data_source,
-            self._electricitymaps_api_token,
             force_carbon_intensity_g_co2e_kwh=self.force_carbon_intensity_g_co2e_kwh,
-            use_national_grid_eso_api=self._use_national_grid_eso_api,
+            providers=build_providers(self._conf),
         )
 
     def _ensure_geo_metadata(self) -> None:
@@ -430,6 +452,7 @@ class BaseEmissionsTracker(ABC):
             self._conf["longitude"] = self._geo.longitude
             self._conf["latitude"] = self._geo.latitude
 
+    @_release_lock_on_error
     def __init__(
         self,
         project_name: Optional[str] = _sentinel,
@@ -532,9 +555,10 @@ class BaseEmissionsTracker(ABC):
         :param electricitymaps_api_token: API token for electricitymaps.com (formerly co2signal.com)
         :param co2_signal_api_token: [DEPRECATED] Use electricitymaps_api_token instead.
                                      Old parameter name for backward compatibility.
-        :param tracking_mode: One of "process" or "machine" in order to measure the
-                              power consumption due to the entire machine or to try and
-                              isolate the tracked processe's in isolation.
+        :param tracking_mode: One of "machine", "process" or "container" (beta),
+                              to measure the power consumption of the entire machine
+                              or to try and isolate the tracked process.
+                              "container" currently behaves like "machine".
                               Defaults to "machine".
         :param log_level: Global codecarbon log level. Accepts one of:
                             {"debug", "info", "warning", "error", "critical"}.
@@ -674,7 +698,7 @@ class BaseEmissionsTracker(ABC):
         self._set_from_conf(logging_logger, "logging_logger")
         self._set_from_conf(prometheus_url, "prometheus_url", "localhost:9091")
         self._set_from_conf(output_handlers, "output_handlers", [])
-        self._set_from_conf(tracking_mode, "tracking_mode", "machine")
+        self._set_from_conf(tracking_mode, "tracking_mode", TrackingMode.MACHINE.value)
         self._set_from_conf(on_csv_write, "on_csv_write", "append")
         self._set_from_conf(live_output_file, "live_output_file", None)
         self._set_from_conf(metadata, "metadata")
@@ -699,7 +723,15 @@ class BaseEmissionsTracker(ABC):
                 f"Using forced carbon intensity: {self.force_carbon_intensity_g_co2e_kwh} gCO2e/kWh."
             )
 
-        assert self._tracking_mode in ["machine", "process"]
+        if self._tracking_mode not in {mode.value for mode in TrackingMode}:
+            valid = ", ".join(repr(mode.value) for mode in TrackingMode)
+            raise ValueError(
+                f"tracking_mode must be one of {valid}, got {self._tracking_mode!r}"
+            )
+        # Store the plain string, also when a TrackingMode member was passed:
+        # formatting a member gives "TrackingMode.CONTAINER" on Python 3.11+.
+        self._tracking_mode = TrackingMode(self._tracking_mode).value
+        self._conf["tracking_mode"] = self._tracking_mode
         set_logger_level(self._log_level)
         set_logger_format(self._logger_preamble)
         warn_on_multi_rank_double_counting(self._tracking_mode)
@@ -743,7 +775,15 @@ class BaseEmissionsTracker(ABC):
             self._output_handlers.append(csv_file_handler)
 
         if OutputMethod.LOGGER in methods:
-            self._output_handlers.append(self._logging_logger)
+            if self._logging_logger is None:
+                logger.warning(
+                    "OutputMethod.LOGGER was requested but no `logging_logger`"
+                    " was provided, so the logger output is skipped. Pass"
+                    " `logging_logger=LoggerOutput(...)` to EmissionsTracker"
+                    " to enable it."
+                )
+            else:
+                self._output_handlers.append(self._logging_logger)
 
         if self._emissions_endpoint:
             self._output_handlers.append(HTTPOutput(self._emissions_endpoint))
@@ -1538,6 +1578,7 @@ class BaseEmissionsTracker(ABC):
                 if hardware.chip_part == "CPU":
                     self._total_cpu_energy += energy
                     self._cpu_power = power
+                    self._cpu_power_sum += power.W
                     logger.info(
                         f"Energy consumed for all CPUs : {self._total_cpu_energy.kWh:.6f} kWh"
                         + f". Total CPU Power : {self._cpu_power.W} W"
@@ -1545,6 +1586,7 @@ class BaseEmissionsTracker(ABC):
                 elif hardware.chip_part == "RAM":
                     self._total_ram_energy += energy
                     self._ram_power = power
+                    self._ram_power_sum += power.W
                     logger.info(
                         f"Energy consumed for RAMs : {self._total_ram_energy.kWh:.6f} kWh"
                         + f". Total RAM Power : {self._ram_power.W} W"
@@ -1653,7 +1695,6 @@ class OfflineEmissionsTracker(BaseEmissionsTracker):
     _country_iso_code = None
     _country_name, _region, country_2letter_iso_code = None, None, None
 
-    @suppress(Exception)
     def __init__(
         self,
         *args,
@@ -1694,7 +1735,8 @@ class OfflineEmissionsTracker(BaseEmissionsTracker):
         logger.info("offline tracker init")
 
         if self._region is not None:
-            assert isinstance(self._region, str)
+            if not isinstance(self._region, str):
+                raise TypeError(f"region must be a string, got {self._region!r}")
             self._region: str = self._region.lower()
 
         if self._cloud_provider:
@@ -1704,7 +1746,11 @@ class OfflineEmissionsTracker(BaseEmissionsTracker):
                 )
 
         if self._country_2letter_iso_code:
-            assert isinstance(self._country_2letter_iso_code, str)
+            if not isinstance(self._country_2letter_iso_code, str):
+                raise TypeError(
+                    "country_2letter_iso_code must be a string, "
+                    f"got {self._country_2letter_iso_code!r}"
+                )
             self._country_2letter_iso_code: str = self._country_2letter_iso_code.upper()
 
         super().__init__(*args, **kwargs)
@@ -1901,9 +1947,10 @@ def track_emissions(
     :param electricitymaps_api_token: API token for electricitymaps.com (formerly co2signal.com)
     :param co2_signal_api_token: [DEPRECATED] Use electricitymaps_api_token instead.
                                  Old parameter name for backward compatibility.
-    :param tracking_mode: One of "process" or "machine" in order to measure the
-                          power consumption due to the entire machine or to try and
-                          isolate the tracked processe's in isolation.
+    :param tracking_mode: One of "machine", "process" or "container" (beta),
+                          to measure the power consumption of the entire machine
+                          or to try and isolate the tracked process.
+                          "container" currently behaves like "machine".
                           Defaults to "machine".
     :param log_level: Global codecarbon log level. Accepts one of:
                       {"debug", "info", "warning", "error", "critical"}.
@@ -1983,92 +2030,106 @@ def track_emissions(
                 if electricitymaps_api_token is _sentinel:
                     _electricitymaps_token = co2_signal_api_token
 
-            if offline and offline is not _sentinel:
-                if (country_iso_code is None or country_iso_code is _sentinel) and (
-                    cloud_provider is None or cloud_provider is _sentinel
-                ):
-                    raise Exception("Needs ISO Code of the Country for Offline mode")
-                tracker = OfflineEmissionsTracker(
-                    project_name=project_name,
-                    measure_power_secs=measure_power_secs,
-                    output_dir=output_dir,
-                    output_file=output_file,
-                    output_methods=output_methods,
-                    save_to_file=save_to_file,
-                    save_to_logger=save_to_logger,
-                    logging_logger=logging_logger,
-                    save_to_prometheus=save_to_prometheus,
-                    save_to_logfire=save_to_logfire,
-                    prometheus_url=prometheus_url,
-                    output_handlers=output_handlers,
-                    gpu_ids=gpu_ids,
-                    electricitymaps_api_token=_electricitymaps_token,
-                    tracking_mode=tracking_mode,
-                    log_level=log_level,
-                    on_csv_write=on_csv_write,
-                    live_output_file=live_output_file,
-                    logger_preamble=logger_preamble,
-                    country_iso_code=country_iso_code,
-                    region=region,
-                    cloud_provider=cloud_provider,
-                    cloud_region=cloud_region,
-                    country_2letter_iso_code=country_2letter_iso_code,
-                    force_cpu_power=force_cpu_power,
-                    force_ram_power=force_ram_power,
-                    pue=pue,
-                    wue=wue,
-                    force_carbon_intensity_g_co2e_kwh=force_carbon_intensity_g_co2e_kwh,
-                    force_mode_cpu_load=force_mode_cpu_load,
-                    force_mode_constant=force_mode_constant,
-                    allow_multiple_runs=allow_multiple_runs,
-                    rapl_include_dram=rapl_include_dram,
-                    rapl_prefer_psys=rapl_prefer_psys,
-                    telemetry_level=telemetry_level,
-                    metadata=metadata,
-                    use_national_grid_eso_api=use_national_grid_eso_api,
+            try:
+                if offline and offline is not _sentinel:
+                    if (country_iso_code is None or country_iso_code is _sentinel) and (
+                        cloud_provider is None or cloud_provider is _sentinel
+                    ):
+                        raise ValueError(
+                            "Needs ISO Code of the Country for Offline mode"
+                        )
+                    tracker = OfflineEmissionsTracker(
+                        project_name=project_name,
+                        measure_power_secs=measure_power_secs,
+                        output_dir=output_dir,
+                        output_file=output_file,
+                        output_methods=output_methods,
+                        save_to_file=save_to_file,
+                        save_to_logger=save_to_logger,
+                        logging_logger=logging_logger,
+                        save_to_prometheus=save_to_prometheus,
+                        save_to_logfire=save_to_logfire,
+                        prometheus_url=prometheus_url,
+                        output_handlers=output_handlers,
+                        gpu_ids=gpu_ids,
+                        electricitymaps_api_token=_electricitymaps_token,
+                        tracking_mode=tracking_mode,
+                        log_level=log_level,
+                        on_csv_write=on_csv_write,
+                        live_output_file=live_output_file,
+                        logger_preamble=logger_preamble,
+                        country_iso_code=country_iso_code,
+                        region=region,
+                        cloud_provider=cloud_provider,
+                        cloud_region=cloud_region,
+                        country_2letter_iso_code=country_2letter_iso_code,
+                        force_cpu_power=force_cpu_power,
+                        force_ram_power=force_ram_power,
+                        pue=pue,
+                        wue=wue,
+                        force_carbon_intensity_g_co2e_kwh=force_carbon_intensity_g_co2e_kwh,
+                        force_mode_cpu_load=force_mode_cpu_load,
+                        force_mode_constant=force_mode_constant,
+                        allow_multiple_runs=allow_multiple_runs,
+                        rapl_include_dram=rapl_include_dram,
+                        rapl_prefer_psys=rapl_prefer_psys,
+                        telemetry_level=telemetry_level,
+                        metadata=metadata,
+                        use_national_grid_eso_api=use_national_grid_eso_api,
+                    )
+                else:
+                    tracker = EmissionsTracker(
+                        project_name=project_name,
+                        measure_power_secs=measure_power_secs,
+                        api_call_interval=api_call_interval,
+                        api_endpoint=api_endpoint,
+                        api_key=api_key,
+                        output_dir=output_dir,
+                        output_file=output_file,
+                        output_methods=output_methods,
+                        save_to_file=save_to_file,
+                        save_to_api=save_to_api,
+                        save_to_logger=save_to_logger,
+                        logging_logger=logging_logger,
+                        save_to_prometheus=save_to_prometheus,
+                        save_to_logfire=save_to_logfire,
+                        prometheus_url=prometheus_url,
+                        output_handlers=output_handlers,
+                        gpu_ids=gpu_ids,
+                        emissions_endpoint=emissions_endpoint,
+                        experiment_id=experiment_id,
+                        experiment_name=experiment_name,
+                        electricitymaps_api_token=_electricitymaps_token,
+                        tracking_mode=tracking_mode,
+                        log_level=log_level,
+                        on_csv_write=on_csv_write,
+                        live_output_file=live_output_file,
+                        logger_preamble=logger_preamble,
+                        force_cpu_power=force_cpu_power,
+                        force_ram_power=force_ram_power,
+                        pue=pue,
+                        wue=wue,
+                        force_carbon_intensity_g_co2e_kwh=force_carbon_intensity_g_co2e_kwh,
+                        force_mode_cpu_load=force_mode_cpu_load,
+                        force_mode_constant=force_mode_constant,
+                        allow_multiple_runs=allow_multiple_runs,
+                        rapl_include_dram=rapl_include_dram,
+                        rapl_prefer_psys=rapl_prefer_psys,
+                        telemetry_level=telemetry_level,
+                        metadata=metadata,
+                        use_national_grid_eso_api=use_national_grid_eso_api,
+                    )
+            except Exception:
+                logger.error(
+                    "Tracker not initialized, running the function untracked. "
+                    "Please check the logs.",
+                    exc_info=True,
                 )
-            else:
-                tracker = EmissionsTracker(
-                    project_name=project_name,
-                    measure_power_secs=measure_power_secs,
-                    api_call_interval=api_call_interval,
-                    api_endpoint=api_endpoint,
-                    api_key=api_key,
-                    output_dir=output_dir,
-                    output_file=output_file,
-                    output_methods=output_methods,
-                    save_to_file=save_to_file,
-                    save_to_api=save_to_api,
-                    save_to_logger=save_to_logger,
-                    logging_logger=logging_logger,
-                    save_to_prometheus=save_to_prometheus,
-                    save_to_logfire=save_to_logfire,
-                    prometheus_url=prometheus_url,
-                    output_handlers=output_handlers,
-                    gpu_ids=gpu_ids,
-                    emissions_endpoint=emissions_endpoint,
-                    experiment_id=experiment_id,
-                    experiment_name=experiment_name,
-                    electricitymaps_api_token=_electricitymaps_token,
-                    tracking_mode=tracking_mode,
-                    log_level=log_level,
-                    on_csv_write=on_csv_write,
-                    live_output_file=live_output_file,
-                    logger_preamble=logger_preamble,
-                    force_cpu_power=force_cpu_power,
-                    force_ram_power=force_ram_power,
-                    pue=pue,
-                    wue=wue,
-                    force_carbon_intensity_g_co2e_kwh=force_carbon_intensity_g_co2e_kwh,
-                    force_mode_cpu_load=force_mode_cpu_load,
-                    force_mode_constant=force_mode_constant,
-                    allow_multiple_runs=allow_multiple_runs,
-                    rapl_include_dram=rapl_include_dram,
-                    rapl_prefer_psys=rapl_prefer_psys,
-                    telemetry_level=telemetry_level,
-                    metadata=metadata,
-                    use_national_grid_eso_api=use_national_grid_eso_api,
-                )
+                tracker = None
+            # Called outside the except block so the construction error is not
+            # chained to exceptions raised by fn.
+            if tracker is None:
+                return fn(*args, **kwargs)
             tracker.start()
             try:
                 fn_result = fn(*args, **kwargs)

@@ -16,6 +16,7 @@ import psutil
 from codecarbon.core.cpu import IntelPowerGadget, IntelRAPL
 from codecarbon.core.gpu import AllGPUDevices
 from codecarbon.core.powermetrics import ApplePowermetrics
+from codecarbon.core.tracking_mode import TrackingMode
 from codecarbon.core.units import Energy, Power, Time
 from codecarbon.core.util import count_cpus, detect_cpu_model
 from codecarbon.core.windows_emi import WindowsEMI
@@ -241,7 +242,7 @@ class CPU(BaseHardware):
         rapl_include_dram: bool = False,
         rapl_prefer_psys: bool = False,
     ):
-        assert tracking_mode in ["machine", "process"]
+        assert tracking_mode in {mode.value for mode in TrackingMode}
         # (power, seconds covered by that sample) pairs, averaged by total_power
         self._power_history: List[Tuple[Power, float]] = []
         self._last_sample_time: Optional[float] = None
@@ -316,7 +317,7 @@ class CPU(BaseHardware):
         """
         When in MODE_CPU_LOAD
         """
-        if self._tracking_mode == "machine":
+        if self._tracking_mode in (TrackingMode.MACHINE, TrackingMode.CONTAINER):
             tdp = self._tdp
             cpu_load = self._cpu_load_meter.percent()
             logger.debug(f"CPU load : {self._tdp=} W and {cpu_load:.1f} %")
@@ -326,7 +327,7 @@ class CPU(BaseHardware):
             logger.debug(
                 f"CPU load {self._tdp} W and {cpu_load:.1f}% {load_factor=} => estimation of {power} W for whole machine."
             )
-        elif self._tracking_mode == "process":
+        elif self._tracking_mode == TrackingMode.PROCESS:
             # Use CPU times for accurate process tracking
             current_time = time.time()
             current_cpu_times = self._get_process_cpu_times()
@@ -486,7 +487,7 @@ class CPU(BaseHardware):
             self._last_measurement_time = None
             self._last_cpu_times = {}
             if self._mode == MODE_CPU_LOAD:
-                if self._tracking_mode == "process":
+                if self._tracking_mode == TrackingMode.PROCESS:
                     self._last_measurement_time = time.time()
                     self._last_cpu_times = self._get_process_cpu_times()
                 else:

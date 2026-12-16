@@ -94,7 +94,7 @@ codecarbon = [
     "data/private_infra/carbon_intensity_per_source.json",
     "data/private_infra/nordic_emissions.json",
     "data/private_infra/2023/usa_emissions.json",
-    "data/private_infra/2023/canada_energy_mix.json",
+    "data/private_infra/2024/canada_emissions.json",
     "data/private_infra/2023/china_provincial_emissions.json",
     "viz/assets/car_icon.png",
     "viz/assets/house_icon.png",
@@ -174,12 +174,13 @@ format = "pre-commit run --all-files"
 test-package = "CODECARBON_ALLOW_MULTIPLE_RUNS=True pytest --ignore=tests/test_viz_data.py -vv -m 'not integ_test' tests/"
 test-coverage = "CODECARBON_ALLOW_MULTIPLE_RUNS=True pytest --cov --cov-report=xml --ignore=tests/test_viz_data.py -vv -m 'not integ_test' tests/"
 test-package-integ = "CODECARBON_ALLOW_MULTIPLE_RUNS=True python -m pytest -vv tests/"
+test-carbon-intensity-integ = "CODECARBON_ALLOW_MULTIPLE_RUNS=True python -m pytest -vv -m integ_test tests/test_carbon_intensity_integ.py"
 docs = "uv run --only-group doc zensical build -f mkdocs.yml --strict && uv run --only-group doc python scripts/check_docs_links.py site"
 docs-serve = "zensical serve -f mkdocs.yml"
 carbonboard = "python codecarbon/viz/carbonboard.py"
 
 [tool.bumpver]
-current_version = "3.3.2"
+current_version = "3.3.3"
 version_pattern = "MAJOR.MINOR.PATCH[_TAGNUM]"
 
 [tool.bumpver.file_patterns]

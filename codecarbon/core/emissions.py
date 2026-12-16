@@ -7,13 +7,17 @@ https://github.com/responsibleproblemsolving/energy-usage
 """
 
 import re
-from typing import TYPE_CHECKING, Dict, Optional
+from typing import TYPE_CHECKING, Dict, Optional, Sequence
 
-from codecarbon.core import electricitymaps_api, national_grid_eso_api
+from codecarbon.core.carbon_intensity import (
+    CarbonIntensityCooldownError,
+    CarbonIntensityProvider,
+    build_providers,
+)
 from codecarbon.core.units import EmissionsPerKWh, Energy
 from codecarbon.external.geography import CloudMetadata, GeoMetadata
 from codecarbon.external.logger import logger
-from codecarbon.input import DataSource, DataSourceException
+from codecarbon.input import DataSource
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -34,15 +38,27 @@ class Emissions:
         self,
         data_source: DataSource,
         electricitymaps_api_token: Optional[str] = None,
-        co2_signal_api_token: Optional[
-            str
-        ] = None,  # Deprecated, for backward compatibility
+        co2_signal_api_token: Optional[str] = None,
         force_carbon_intensity_g_co2e_kwh: Optional[float] = None,
         use_national_grid_eso_api: bool = False,
+        providers: Optional[Sequence[CarbonIntensityProvider]] = None,
     ):
+        """
+        :param force_carbon_intensity_g_co2e_kwh: Fixed intensity that overrides
+            every other source.
+        :param providers: Live carbon intensity providers to try, in order, before
+            CodeCarbon's static data. Build them from configuration with
+            ``codecarbon.core.carbon_intensity.build_providers``.
+        :param electricitymaps_api_token: Kept for backward compatibility, use
+            ``providers``. Enables the Electricity Maps provider.
+        :param co2_signal_api_token: [DEPRECATED] Old name of
+            ``electricitymaps_api_token``.
+        :param use_national_grid_eso_api: Kept for backward compatibility, use
+            ``providers``. Enables the National Grid ESO provider.
+        """
         self._data_source = data_source
+        self._force_carbon_intensity_g_co2e_kwh = force_carbon_intensity_g_co2e_kwh
 
-        # Handle backward compatibility
         if co2_signal_api_token is not None:
             logger.warning(
                 "Parameter 'co2_signal_api_token' is deprecated and will be removed in a future version. "
@@ -51,12 +67,19 @@ class Emissions:
             if electricitymaps_api_token is None:
                 electricitymaps_api_token = co2_signal_api_token
 
-        self._electricitymaps_api_token = electricitymaps_api_token
-        self._force_carbon_intensity_g_co2e_kwh = force_carbon_intensity_g_co2e_kwh
-        # Opt-in only: this makes a live network call on every GBR run if left
-        # on. Defaults to False, mirroring how electricitymaps_api_token being
-        # unset keeps the Electricity Maps call off.
-        self._use_national_grid_eso_api = use_national_grid_eso_api
+        legacy_conf = {
+            "electricitymaps_api_token": electricitymaps_api_token,
+            "use_national_grid_eso_api": use_national_grid_eso_api,
+        }
+        if providers is None:
+            providers = build_providers(legacy_conf)
+        elif any(legacy_conf.values()):
+            raise ValueError(
+                "Pass either 'providers' or the per-provider arguments "
+                "('electricitymaps_api_token', 'co2_signal_api_token', "
+                "'use_national_grid_eso_api'), not both."
+            )
+        self._providers = list(providers)
 
     def get_cloud_emissions(
         self, energy: Energy, cloud: CloudMetadata, geo: GeoMetadata = None
@@ -169,51 +192,9 @@ class Emissions:
             )
             return energy.kWh * (self._force_carbon_intensity_g_co2e_kwh / 1000.0)
 
-        if self._electricitymaps_api_token:
-            try:
-                emissions = electricitymaps_api.get_emissions(
-                    energy, geo, self._electricitymaps_api_token
-                )
-                logger.debug(
-                    "electricitymaps_api.get_emissions: "
-                    + f"Retrieved emissions for {geo.country_name} using Electricity Maps API :{emissions * 1000} g CO2eq"
-                )
-                return emissions
-            except electricitymaps_api.ElectricityMapsAPICooldownError as e:
-                # The failure that started the cooldown was already logged.
-                logger.debug(
-                    "electricitymaps_api.get_emissions: "
-                    + str(e)
-                    + " >>> Using CodeCarbon's data."
-                )
-            except Exception as e:
-                logger.error(
-                    "electricitymaps_api.get_emissions: "
-                    + str(e)
-                    + " >>> Using CodeCarbon's data."
-                )
-
-        if self._use_national_grid_eso_api and national_grid_eso_api.is_supported(geo):
-            try:
-                emissions = national_grid_eso_api.get_emissions(energy, geo)
-                logger.debug(
-                    "national_grid_eso_api.get_emissions: "
-                    + f"Retrieved emissions for {geo.country_name} using National Grid ESO API: {emissions * 1000} g CO2eq"
-                )
-                return emissions
-            except national_grid_eso_api.NationalGridESOAPICooldownError as e:
-                # The failure that started the cooldown was already logged.
-                logger.debug(
-                    "national_grid_eso_api.get_emissions: "
-                    + str(e)
-                    + " >>> Using CodeCarbon's data."
-                )
-            except Exception as e:
-                logger.error(
-                    "national_grid_eso_api.get_emissions: "
-                    + str(e)
-                    + " >>> Using CodeCarbon's data."
-                )
+        emissions = self._try_live_providers(energy, geo)
+        if emissions is not None:
+            return emissions
 
         country_iso_code = (
             geo.country_iso_code.upper() if geo.country_iso_code is not None else None
@@ -233,6 +214,30 @@ class Emissions:
                     + " Falling back on country emissions."
                 )
         return self.get_country_emissions(energy, geo)
+
+    def _try_live_providers(self, energy: Energy, geo: GeoMetadata) -> Optional[float]:
+        """
+        Return the emissions from the first live provider that covers ``geo``
+        and answers, or None so the caller uses CodeCarbon's static data.
+        """
+        for provider in self._providers:
+            try:
+                if not provider.is_supported(geo):
+                    continue
+                emissions = provider.get_emissions(energy, geo)
+            except CarbonIntensityCooldownError as e:
+                # The failure that started the cooldown was already logged.
+                logger.debug(f"{provider.name}: {e} >>> Falling back.")
+                continue
+            except Exception as e:
+                logger.error(f"{provider.name}: {e} >>> Falling back.")
+                continue
+            logger.debug(
+                f"{provider.name}: Retrieved emissions for {geo.country_name}: "
+                f"{emissions * 1000} g CO2eq"
+            )
+            return emissions
+        return None
 
     def _try_get_nordic_region_emissions(
         self, energy: Energy, geo: GeoMetadata
@@ -306,8 +311,7 @@ class Emissions:
         ├─ Electricity Maps API (si token)
         ├─ get_region_emissions (USA/CAN/CHN/SWE/NOR/FIN)
         │   └─ _try_get_nordic_region_emissions (pour SWE/NOR/FIN)
-        │   └─ country_emissions_data (pour USA)
-        │   └─ country_energy_mix_data (pour CAN)
+        │   └─ country_emissions_data (for USA and CAN)
         │   └─ _try_get_china_province_emissions (pour CHN)
         └─ get_country_emissions (fallback)
 
@@ -333,33 +337,38 @@ class Emissions:
             return self.get_country_emissions(energy, geo)
 
         # Handle USA and Canada regional data
-        try:
-            country_emissions_data = self._data_source.get_country_emissions_data(
-                geo.country_iso_code.lower()
+        country_emissions_data = self._data_source.get_country_emissions_data(
+            geo.country_iso_code.lower()
+        )
+
+        if geo.region.startswith("_") or geo.region not in country_emissions_data:
+            # TODO: Deal with missing data, default to something
+            raise ValueError(
+                f"Region: {geo.region} not found for Country"
+                + f" with ISO CODE : {geo.country_iso_code}"
             )
 
-            if geo.region not in country_emissions_data:
-                # TODO: Deal with missing data, default to something
-                raise ValueError(
-                    f"Region: {geo.region} not found for Country"
-                    + f" with ISO CODE : {geo.country_iso_code}"
-                )
-
-            emissions_per_kWh: EmissionsPerKWh = EmissionsPerKWh.from_lbs_per_mWh(
-                country_emissions_data[geo.region]["emissions"]
-            )
-        except DataSourceException:
-            # This country has regional data at the energy mix level,
-            # not the emissions level
-            country_energy_mix_data = self._data_source.get_country_energy_mix_data(
-                geo.country_iso_code.lower()
-            )
-            region_energy_mix_data = country_energy_mix_data[geo.region]
-            emissions_per_kWh = self._region_energy_mix_to_emissions_rate(
-                region_energy_mix_data
-            )
+        emissions_per_kWh = self._regional_emissions_rate(
+            country_emissions_data[geo.region]["emissions"],
+            country_emissions_data["_unit"]["emissions"],
+        )
 
         return emissions_per_kWh.kgs_per_kWh * energy.kWh  # kgs
+
+    @staticmethod
+    def _regional_emissions_rate(emissions: float, unit: str) -> EmissionsPerKWh:
+        """
+        Convert a regional emission rate, in the unit stated by its data file,
+        into an EmissionsPerKWh.
+        :param emissions: emission rate of the region
+        :param unit: "lbs/MWh" (USA, eGRID) or "g/kWh" (Canada, ECCC)
+        :return: an EmissionsPerKwh object
+        """
+        if unit == "lbs/MWh":
+            return EmissionsPerKWh.from_lbs_per_mWh(emissions)
+        if unit == "g/kWh":
+            return EmissionsPerKWh.from_g_per_kWh(emissions)
+        raise ValueError(f"Unknown regional emissions unit: {unit}")
 
     def get_country_emissions(self, energy: Energy, geo: GeoMetadata) -> float:
         """
@@ -441,43 +450,3 @@ class Emissions:
             )
 
         return EmissionsPerKWh.from_g_per_kWh(carbon_intensity)
-
-    @staticmethod
-    def _region_energy_mix_to_emissions_rate(energy_mix: Dict) -> EmissionsPerKWh:
-        """
-        Convert a mix of energy sources into emissions per kWh
-        https://github.com/responsibleproblemsolving/energy-usage#calculating-co2-emissions
-        :param energy_mix: A dictionary that breaks down the energy produced into
-            sources, with a total value. Format will vary, but must have keys for "coal"
-            "petroleum" and "naturalGas" and "total"
-        :return: an EmissionsPerKwh object representing the average emissions rate
-        """
-        # source:
-        # https://github.com/responsibleproblemsolving/energy-usage#conversion-to-co2
-        emissions_by_source: Dict[str, EmissionsPerKWh] = {
-            "coal": EmissionsPerKWh.from_kgs_per_kWh(0.995725971),
-            "petroleum": EmissionsPerKWh.from_kgs_per_kWh(0.8166885263),
-            "naturalGas": EmissionsPerKWh.from_kgs_per_kWh(0.7438415916),
-        }
-        emissions_percentage: Dict[str, float] = {}
-        for energy_type in energy_mix.keys():
-            if energy_type not in ["total", "isoCode", "country_name"]:
-                emissions_percentage[energy_type] = (
-                    energy_mix[energy_type] / energy_mix["total"]
-                )
-        #  Weighted sum of emissions by % of contributions
-        # `emissions_percentage`: coal: 0.5, petroleum: 0.25, naturalGas: 0.25
-        # `emission_value`: coal: 0.995725971, petroleum: 0.8166885263, naturalGas: 0.7438415916 # noqa: E501
-        # `emissions_per_kWh`: (0.5 * 0.995725971) + (0.25 * 0.8166885263) * (0.25 * 0.7438415916) # noqa: E501
-        #  >> 0.5358309 kg/kWh
-        emissions_per_kWh = EmissionsPerKWh.from_kgs_per_kWh(
-            sum(
-                [
-                    emissions_percentage[source]
-                    * value.kgs_per_kWh  # % (0.x)  # kgs / kWh
-                    for source, value in emissions_by_source.items()
-                ]
-            )
-        )
-
-        return emissions_per_kWh

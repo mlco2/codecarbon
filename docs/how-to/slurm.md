@@ -149,7 +149,8 @@ sbatch examples/slurm_rocm/run_codecarbon_pytorch.slurm
 
     With `tracking_mode="machine"` (the default), each tracker measures the whole node.
     If several ranks on one node start a tracker, the node is counted several times.
-    CodeCarbon logs a warning when a machine-mode tracker runs on a SLURM local rank
+    `tracking_mode="container"` (beta) measures the whole node too, for now.
+    CodeCarbon logs a warning when a machine- or container-mode tracker runs on a SLURM local rank
     other than 0 (`SLURM_LOCALID`). Start the tracker on local rank 0 only, or use
     `tracking_mode="process"`.
 

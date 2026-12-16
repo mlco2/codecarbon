@@ -68,7 +68,9 @@ distributed communication.
 
 The `tracking_mode` parameter (`"machine"` or `"process"`, default
 `"machine"`) controls the **scope** of attribution, independently of which
-measurement backend was selected.
+measurement backend was selected. A third value, `"container"` (beta),
+currently measures exactly like `"machine"`, so everything said here about
+machine mode applies to it.
 
 **Machine mode** measures the whole hardware stack. It is the straightforward
 reading, and the right one on a dedicated machine.
@@ -416,7 +418,7 @@ The first level that answers wins.
 |---|---|---|---|---|
 | 1 | Forced value | `force_carbon_intensity_g_co2e_kwh` is set | your number | `get_cloud_emissions`, `get_private_infra_emissions` |
 | 2 | Cloud region | running on a recognised cloud provider **and** the provider/region pair is in `impact.csv` | [`data/cloud/impact.csv`](https://github.com/mlco2/codecarbon/blob/master/codecarbon/data/cloud/impact.csv) | `get_cloud_emissions` |
-| 3 | Electricity Maps | an API token is configured | live grid intensity by lat/lon or country code | `get_private_infra_emissions`, `core/electricitymaps_api.py` |
+| 3 | Live providers | tried in order, each when enabled: **Electricity Maps** when an API token is configured; **National Grid ESO** when `use_national_grid_eso_api` is on and the machine is in Great Britain | live grid intensity: Electricity Maps by lat/lon or country code, National Grid ESO for GB as a whole | `get_private_infra_emissions`, [`core/carbon_intensity/`](https://github.com/mlco2/codecarbon/tree/master/codecarbon/core/carbon_intensity) |
 | 4 | Regional | country is US, Canada, China, Sweden, Norway or Finland **and** a region/bidding zone is known | see [Regional data](#regional-data) below | `get_region_emissions` |
 | 5 | Country | the country ISO code is in the energy-mix file | [`global_energy_mix.json`](https://github.com/mlco2/codecarbon/blob/master/codecarbon/data/private_infra/global_energy_mix.json), from [Our World in Data](https://ourworldindata.org/grapher/carbon-intensity-electricity) | `get_country_emissions` |
 | 6 | World average | nothing above resolved | **475 gCO₂eq/kWh**, from the [IEA](https://www.iea.org/reports/global-energy-co2-status-report-2019/emissions) | `carbon_intensity_per_source.json`, applied in `get_cloud_emissions` and `get_country_emissions` |
@@ -465,7 +467,7 @@ reports a region in one of them:
 | Country | Granularity | Source |
 |---------|-------------|--------|
 | United States | State | [EPA eGRID2023 emission rate per state](https://github.com/mlco2/codecarbon/blob/master/codecarbon/data/private_infra/2023/usa_emissions.json) |
-| Canada | Province | [Energy mix per province, 2023](https://github.com/mlco2/codecarbon/blob/master/codecarbon/data/private_infra/2023/canada_energy_mix.json) |
+| Canada | Province and territory | [ECCC NIR 2026 consumption intensity per province and territory, 2024](https://github.com/mlco2/codecarbon/blob/master/codecarbon/data/private_infra/2024/canada_emissions.json) |
 | Sweden, Norway, Finland | Electricity bidding zone (SE1-SE4, NO1-NO5, FI) | [ENTSO-E generation mix, 2025](https://github.com/mlco2/codecarbon/blob/master/codecarbon/data/private_infra/nordic_emissions.json) |
 | China | Province (30 provinces, municipalities and autonomous regions) | [MEE/NBS Announcement 2025 No. 47, 2023 factors](https://github.com/mlco2/codecarbon/blob/master/codecarbon/data/private_infra/2023/china_provincial_emissions.json) |
 
@@ -487,6 +489,20 @@ factors count CO₂ only (no other greenhouse gases, no lifecycle
 emissions), whereas the per-country values are in CO₂eq. Tibet, Hong
 Kong, Macao and Taiwan are not in the official table and use the
 country value.
+
+For Canada, the provincial and territorial values are 2024
+**consumption** intensities in g CO₂e/kWh from Environment and Climate
+Change Canada's *National Inventory Report 1990–2024* (2026), Annex 7,
+Table A7-6 — the `.xlsx` file published at the
+[ECCC data portal](https://data-donnees.az.ec.gc.ca/data/substances/monitor/canada-s-official-greenhouse-gas-inventory/C-Tables-Electricity-Canada-Provinces-Territories).
+These consumption intensities include grid losses and other relevant
+emissions. They range from 2.6 gCO₂eq/kWh in Quebec to 760 gCO₂eq/kWh in
+Nunavut. CodeCarbon uses them directly, the same way as the US state
+values; the unit of each regional file is stated in its `_unit` entry.
+CodeCarbon 3.3 and earlier estimated the Canadian values from a 2023
+provincial energy mix with fossil-only emission factors
+(`2023/canada_energy_mix.json`, kept in the repository for reference but
+no longer packaged).
 
 When a region is not found in the regional data, CodeCarbon falls back
 to the country value.

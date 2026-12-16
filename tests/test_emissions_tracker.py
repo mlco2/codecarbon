@@ -1,4 +1,6 @@
+import errno
 import json
+import logging
 import os
 import shutil
 import sys
@@ -13,7 +15,7 @@ import pandas as pd
 import requests
 import responses
 
-from codecarbon.core import electricitymaps_api
+from codecarbon.core.carbon_intensity import ElectricityMapsProvider
 from codecarbon.core.units import Energy, Power
 from codecarbon.emissions_tracker import (
     EmissionsTracker,
@@ -24,6 +26,7 @@ from codecarbon.emissions_tracker import (
 )
 from codecarbon.external.geography import CloudMetadata
 from codecarbon.output import BoAmpsOutput, CodeCarbonAPIOutput, OutputMethod
+from codecarbon.output_methods.logger import LoggerOutput
 from tests.fake_modules import pynvml as fake_pynvml
 from tests.testdata import (
     GEO_METADATA_CANADA,
@@ -55,7 +58,7 @@ else:
     )
 
 
-@mock.patch("codecarbon.core.gpu.pynvml", fake_pynvml)
+@mock.patch("codecarbon.core.gpu_nvidia.pynvml", fake_pynvml)
 @mock.patch("codecarbon.core.gpu.is_nvidia_system", return_value=True)
 @mock.patch("codecarbon.core.gpu.is_gpu_details_available", return_value=True)
 @mock.patch(
@@ -1402,7 +1405,9 @@ class TestCarbonTracker(unittest.TestCase):
         def dummy_train_model():
             return 42
 
-        self.assertRaises(Exception, dummy_train_model)
+        # THEN the missing country is logged and the function runs untracked
+        with self.assertLogs("codecarbon", level="ERROR"):
+            self.assertEqual(dummy_train_model(), 42)
 
     def test_decorator_OFFLINE_WITH_LOC_ARGS(
         self,
@@ -1941,6 +1946,45 @@ class TestCarbonTracker(unittest.TestCase):
                 scheduler_warning_found, "Expected scheduler warning was not found"
             )
 
+    @mock.patch("codecarbon.emissions_tracker.logger")
+    def test_logger_output_warns_and_skips_without_logging_logger(
+        self,
+        mock_logger,
+        mock_cli_setup,
+        mock_log_values,
+        mocked_get_gpu_details,
+        mocked_env_cloud_details,
+        mocked_get_gpu_utilization_list,
+        mocked_is_gpu_details_available,
+        mocked_is_nvidia_system,
+    ):
+        tracker = EmissionsTracker(
+            project_name=self.project_name,
+            output_methods=["logger"],
+        )
+
+        self.assertNotIn(None, tracker._output_handlers)
+        warnings = [str(c.args[0]) for c in mock_logger.warning.call_args_list]
+        self.assertTrue(any("logging_logger" in w for w in warnings))
+
+    def test_logger_output_succeeds_with_logging_logger(
+        self,
+        mock_cli_setup,
+        mock_log_values,
+        mocked_get_gpu_details,
+        mocked_env_cloud_details,
+        mocked_get_gpu_utilization_list,
+        mocked_is_gpu_details_available,
+        mocked_is_nvidia_system,
+    ):
+        my_logger = logging.getLogger("test_logger_output")
+        tracker = EmissionsTracker(
+            project_name=self.project_name,
+            output_methods=["logger"],
+            logging_logger=LoggerOutput(my_logger),
+        )
+        self.assertIsNotNone(tracker)
+
     def test_get_detected_hardware(
         self,
         mock_cli_setup,
@@ -1964,7 +2008,7 @@ class TestCarbonTracker(unittest.TestCase):
 
     @mock.patch("codecarbon.emissions_tracker.EmissionsTracker._get_geo_metadata")
     @mock.patch("codecarbon.emissions_tracker.EmissionsTracker._get_cloud_metadata")
-    @mock.patch("codecarbon.core.electricitymaps_api.requests.get")
+    @mock.patch("codecarbon.core.carbon_intensity.electricitymaps.requests.get")
     @mock.patch("codecarbon.core.resource_tracker.ResourceTracker")
     @mock.patch(
         "codecarbon.emissions_tracker.BaseEmissionsTracker.get_detected_hardware"
@@ -1987,8 +2031,8 @@ class TestCarbonTracker(unittest.TestCase):
         mocked_is_nvidia_system,
     ):
         # Setup mocks
-        electricitymaps_api.reset_cache()
-        self.addCleanup(electricitymaps_api.reset_cache)
+        ElectricityMapsProvider.reset_cache()
+        self.addCleanup(ElectricityMapsProvider.reset_cache)
         mock_geo.return_value = mock.MagicMock(
             latitude=1.0,
             longitude=1.0,
@@ -2045,7 +2089,7 @@ class TestCarbonTracker(unittest.TestCase):
 
         # Step 2: drop the cache so this tick sees a fresh intensity, as it
         # would once the TTL expires. This test is about cumulating deltas.
-        electricitymaps_api.reset_cache()
+        ElectricityMapsProvider.reset_cache()
         tracker._measure_power_and_energy()
         # total_energy = 2.0, delta_energy = 1.0, intensity = 200 => delta_emissions = 0.2 kg
         # total_emissions = 0.3 kg
@@ -2053,7 +2097,7 @@ class TestCarbonTracker(unittest.TestCase):
         self.assertAlmostEqual(data2.emissions, 0.3)
 
         # Step 3
-        electricitymaps_api.reset_cache()
+        ElectricityMapsProvider.reset_cache()
         tracker._measure_power_and_energy()
         # total_energy = 3.0, delta_energy = 1.0, intensity = 300 => delta_emissions = 0.3 kg
         # total_emissions = 0.6 kg
@@ -2087,3 +2131,60 @@ def test_caller_stacklevel_falls_back_when_no_frame_is_outside_codecarbon():
     # Every frame looks like codecarbon code, so no caller can be found.
     with mock.patch("codecarbon.emissions_tracker._PACKAGE_DIR", ""):
         assert _caller_stacklevel() == 2
+
+
+class TestConstructorFailureReleasesLock(unittest.TestCase):
+    """A constructor failure with allow_multiple_runs=False must release the
+    lock it acquired, so a subsequent tracker can still start."""
+
+    def setUp(self) -> None:
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.lockfile_path = Path(self.temp_dir.name) / ".codecarbon.lock"
+        patcher_lock = mock.patch("codecarbon.lock.LOCKFILE", str(self.lockfile_path))
+        patcher_lock.start()
+        self.addCleanup(patcher_lock.stop)
+
+        patcher_conf = mock.patch(
+            "builtins.open",
+            new_callable=get_custom_mock_open(disabled_conf, disabled_conf),
+        )
+        patcher_conf.start()
+        self.addCleanup(patcher_conf.stop)
+
+    def test_constructor_failure_releases_lock(self):
+        # A bogus tracking_mode makes __init__ raise after the lock is
+        # acquired in _configure_multiple_runs().
+        with self.assertRaises(ValueError):
+            EmissionsTracker(
+                tracking_mode="not-a-real-mode",
+                allow_multiple_runs=False,
+                save_to_file=False,
+            )
+
+        self.assertFalse(
+            self.lockfile_path.exists(),
+            "constructor failure must release the lock file",
+        )
+
+        # A second tracker can now start without hitting the lock.
+        tracker = EmissionsTracker(
+            allow_multiple_runs=False,
+            save_to_file=False,
+        )
+        self.addCleanup(tracker._lock.release)
+        self.assertTrue(self.lockfile_path.exists())
+
+    def test_lock_release_error_does_not_hide_constructor_error(self):
+        # If the lock file cannot be removed, the caller must still get the
+        # constructor error, not the release error.
+        with mock.patch(
+            "codecarbon.lock.os.remove",
+            side_effect=PermissionError(errno.EACCES, "cannot remove lock"),
+        ):
+            with self.assertRaises(ValueError):
+                EmissionsTracker(
+                    tracking_mode="not-a-real-mode",
+                    allow_multiple_runs=False,
+                    save_to_file=False,
+                )
+        self.lockfile_path.unlink(missing_ok=True)
