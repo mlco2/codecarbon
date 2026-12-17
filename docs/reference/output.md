@@ -120,7 +120,8 @@ from the truth. The selection order, including which options override which, is 
 
 `ram_power` and `ram_energy` are measured only on a Raspberry Pi 5, whose PMIC reports the
 DRAM rails. Elsewhere, commodity hardware exposes no RAM energy counter, so CodeCarbon
-estimates a DIMM count from the total RAM size, then applies 5 W per
+estimates a DIMM count from the total RAM size (in `container` mode, from the
+container's memory limit when that is lower), then applies 5 W per
 DIMM on x86 (1.5 W on ARM), with decreasing marginal power above four DIMMs and a floor of
 two DIMMs' worth (`RAM._calculate_ram_power` in `external/ram.py`). Treat these columns as an order-of-magnitude
 heuristic. If you can measure your own RAM power, override it with `force_ram_power`.
