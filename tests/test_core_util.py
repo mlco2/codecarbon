@@ -107,8 +107,8 @@ def test_count_cpus_no_slurm():
 
 
 def test_count_cpus_ignores_affinity_and_quota():
-    # count_cpus() stays the host count: process-mode power divides the
-    # socket TDP by it, and cpu_count in every output means host threads.
+    # count_cpus() reports host threads. Process-mode power uses this
+    # host-wide value when dividing the socket TDP.
     with mock.patch("codecarbon.core.util.SLURM_JOB_ID", None):
         with mock.patch("codecarbon.core.util.psutil.cpu_count", return_value=64):
             with mock.patch("codecarbon.core.util._affinity_cpu_count", return_value=2):
@@ -135,12 +135,12 @@ def test_count_available_cpus_no_limit():
 
 
 def test_count_available_cpus_respects_affinity():
-    # taskset, docker --cpuset-cpus or a cpuset
+    # Covers taskset, docker --cpuset-cpus, and cpuset restrictions.
     assert _available(8, 2, None) == 2
 
 
 def test_count_available_cpus_respects_cgroup_quota():
-    # docker --cpus or a Kubernetes CPU limit
+    # Covers docker --cpus and Kubernetes CPU limits.
     assert _available(8, 8, 2.0) == 2
 
 
@@ -157,9 +157,10 @@ def test_count_available_cpus_affinity_unavailable_falls_back():
 
 
 def test_affinity_cpu_count_uses_psutil_without_sched_getaffinity():
-    # Windows has no os.sched_getaffinity; psutil's cpu_affinity() is used instead.
+    # On Windows, use psutil because os.sched_getaffinity is unavailable.
     fake_process = mock.Mock()
     fake_process.cpu_affinity.return_value = [0, 1]
+
     with mock.patch("codecarbon.core.util.os") as fake_os:
         del fake_os.sched_getaffinity
         with mock.patch(
@@ -208,30 +209,36 @@ def test_cgroup_cpu_limit_parsing():
 
 
 def test_cgroup_cpu_limit_set_on_parent():
-    # The process sits in a child cgroup; the limit is on its parent.
+    # The container's own cgroup has no limit, but its parent does.
     with tempfile.TemporaryDirectory() as rootdir:
         proc = os.path.join(rootdir, "proc_cgroup")
         root = os.path.join(rootdir, "cgroup")
         _write(proc, "0::/kubepods/pod1/container\n")
-        _write(os.path.join(root, "kubepods", "pod1", "cpu.max"), "300000 100000\n")
+        _write(
+            os.path.join(root, "kubepods", "pod1", "cpu.max"),
+            "300000 100000\n",
+        )
         os.makedirs(os.path.join(root, "kubepods", "pod1", "container"))
+
         assert _cgroup_cpu_limit(proc, root) == pytest.approx(3.0)
 
 
 def test_cgroup_cpu_limit_stays_inside_root():
-    # With cgroup namespaces /proc/self/cgroup can hold a path such as
-    # "/../../system.slice/foo.scope"; the walk must not leave cgroup_root.
+    # A cgroup path containing parent-directory components must not let
+    # the lookup escape the supplied cgroup root.
     with tempfile.TemporaryDirectory() as rootdir:
         proc = os.path.join(rootdir, "proc_cgroup")
         root = os.path.join(rootdir, "a", "cgroup")
         _write(proc, "0::/../../system.slice/foo.scope\n")
-        # A cpu.max outside the root must be ignored.
+
+        # This limit is outside cgroup_root and must not be considered.
         _write(
             os.path.join(rootdir, "system.slice", "foo.scope", "cpu.max"),
             "100000 100000\n",
         )
         _write(os.path.join(rootdir, "a", "cpu.max"), "100000 100000\n")
         _write(os.path.join(root, "cpu.max"), "400000 100000\n")
+
         assert _cgroup_cpu_limit(proc, root) == pytest.approx(4.0)
 
 

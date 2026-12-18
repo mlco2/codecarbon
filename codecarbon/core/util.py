@@ -186,7 +186,6 @@ def _cgroup_cpu_limit(proc_cgroup="/proc/self/cgroup", cgroup_root="/sys/fs/cgro
 
     for line in lines:
         parts = line.split(":", 2)
-
         if len(parts) != 3:
             continue
 
@@ -208,12 +207,13 @@ def _cgroup_cpu_limit(proc_cgroup="/proc/self/cgroup", cgroup_root="/sys/fs/cgro
         for mount in mounts:
             cgroup_dir = os.path.normpath(os.path.join(mount, path.lstrip("/")))
 
+            # Keep the resolved cgroup path within its mount.
             if os.path.commonpath([mount, cgroup_dir]) != mount:
                 cgroup_dir = mount
 
+            # Check this cgroup and each parent, stopping at the mount.
             while True:
                 limit = _read_cgroup_cpu_limit(cgroup_dir, v2)
-
                 if limit is not None:
                     limits.append(limit)
 
@@ -226,12 +226,14 @@ def _cgroup_cpu_limit(proc_cgroup="/proc/self/cgroup", cgroup_root="/sys/fs/cgro
 
 
 def _affinity_cpu_count():
+    # Prefer the native affinity API when the platform provides it.
     if hasattr(os, "sched_getaffinity"):
         try:
             return len(os.sched_getaffinity(0))
         except OSError:
             pass
 
+    # psutil provides the affinity information on platforms such as Windows.
     try:
         return len(psutil.Process().cpu_affinity())
     except (AttributeError, psutil.Error, OSError):
@@ -239,19 +241,18 @@ def _affinity_cpu_count():
 
 
 def count_available_cpus() -> int:
-    cpu_count = count_cpus()
+    # Begin with the host CPU count, then apply any process-level limits.
+    available = count_cpus()
 
     affinity_count = _affinity_cpu_count()
-
     if affinity_count:
-        cpu_count = min(cpu_count, affinity_count)
+        available = min(available, affinity_count)
 
-    cpu_quota = _cgroup_cpu_limit()
+    quota_count = _cgroup_cpu_limit()
+    if quota_count is not None:
+        available = min(available, math.ceil(quota_count))
 
-    if cpu_quota is not None:
-        cpu_count = min(cpu_count, math.ceil(cpu_quota))
-
-    return max(1, cpu_count)
+    return max(1, available)
 
 
 def count_cpus() -> int:

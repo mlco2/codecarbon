@@ -108,11 +108,13 @@ This is the fallback that follows the warning above. CodeCarbon multiplies a
 fixed default power per thread by your thread count to obtain an assumed TDP,
 then scales it by CPU load.
 
-The thread count here is the number of CPUs the process may use, not the
-host's count: a restricted affinity mask (`taskset`, `docker --cpuset-cpus`)
-and a cgroup CPU quota (`docker --cpus`, a Kubernetes CPU limit, rounded up)
-both lower it. Inside a container the assumed TDP therefore follows the
-container's limit. A TDP found in the registry is never scaled this way.
+The thread count used for this estimate reflects the CPUs available to the
+process rather than the total number of threads on the host. A restricted
+affinity mask, such as one set with `taskset` or `docker --cpuset-cpus`, or a
+cgroup CPU quota, such as `docker --cpus` or a Kubernetes CPU limit, reduces
+that count. Fractional quotas are rounded up. As a result, the assumed TDP
+inside a container reflects the container's CPU limit. This adjustment does
+not apply to TDP values retrieved from the registry.
 
 Two independent approximations stack up here: the assumed TDP, and the
 load-to-power model. Expect the result to be indicative rather than accurate,

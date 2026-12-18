@@ -164,7 +164,7 @@ one from the following ladder, in `TDP._main` in
 | Situation | TDP used | Constant | Source |
 |---|---|---|---|
 | CPU model detected and present in the TDP registry (2000+ Intel and AMD parts) | the registry value | — | `TDP._get_cpu_power_from_registry` |
-| CPU model detected but **absent** from the registry, `psutil` present | `threads × 4 W`, where `threads` is the count the process may use (affinity mask and cgroup CPU quota applied) | `DEFAULT_POWER_PER_CORE = 4` | `core/cpu.py` |
+| CPU model detected but **absent** from the registry, `psutil` present | `threads × 4 W`, where `threads` is the number of CPUs available to the process after applying its affinity mask and cgroup CPU quota | `DEFAULT_POWER_PER_CORE = 4` | `core/cpu.py` |
 | CPU model absent from the registry and no `psutil`, or the model could not be detected at all | `85 W` | `POWER_CONSTANT = 85` | `external/hardware.py`, applied in `CPU.from_utils` |
 
 A TDP found by this ladder is multiplied by the physical CPU package count

@@ -389,8 +389,10 @@ class TestCPULoad(unittest.TestCase):
         mocked_is_powergadget_available,
         mocked_is_rapl_available,
     ):
-        """A container limit must not shrink the divisor of the socket TDP in
-        process mode: 2 busy cores on a 64-thread, 280 W host stay 8.75 W."""
+        """Keep the host thread count as the socket-TDP divisor in process mode.
+
+        With 2 busy cores on a 64-thread, 280 W host, the result remains 8.75 W.
+        """
         with (
             mock.patch("codecarbon.core.util.SLURM_JOB_ID", None),
             mock.patch("codecarbon.core.util.psutil.cpu_count", return_value=64),
@@ -400,6 +402,7 @@ class TestCPULoad(unittest.TestCase):
             from codecarbon.core.util import count_available_cpus
 
             assert count_available_cpus() == 2
+
             cpu = CPU.from_utils(
                 None,
                 MODE_CPU_LOAD,
@@ -407,9 +410,12 @@ class TestCPULoad(unittest.TestCase):
                 280,
                 tracking_mode="process",
             )
+
             with (
                 mock.patch.object(
-                    cpu, "_get_process_cpu_times", side_effect=[{1: 10.0}, {1: 12.0}]
+                    cpu,
+                    "_get_process_cpu_times",
+                    side_effect=[{1: 10.0}, {1: 12.0}],
                 ),
                 mock.patch(
                     "codecarbon.external.hardware.time.time",

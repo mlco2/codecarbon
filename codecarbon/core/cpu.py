@@ -1120,7 +1120,7 @@ class TDP:
                 _TROUBLESHOOTING_URL,
             )
             if is_psutil_available():
-                # Count the threads this process may use
+                # Use the number of threads available to this process.
                 threads = count_available_cpus()
                 estimated_tdp = threads * DEFAULT_POWER_PER_CORE
                 logger.warning(
