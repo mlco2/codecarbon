@@ -6,6 +6,7 @@ from unittest import mock
 import pytest
 
 from codecarbon.core.util import (
+    _affinity_cpu_count,
     _cgroup_cpu_limit,
     backup,
     count_available_cpus,
@@ -153,6 +154,18 @@ def test_count_available_cpus_affinity_wins_over_larger_quota():
 
 def test_count_available_cpus_affinity_unavailable_falls_back():
     assert _available(4, None, None) == 4
+
+
+def test_affinity_cpu_count_uses_psutil_without_sched_getaffinity():
+    # Windows has no os.sched_getaffinity; psutil's cpu_affinity() is used instead.
+    fake_process = mock.Mock()
+    fake_process.cpu_affinity.return_value = [0, 1]
+    with mock.patch("codecarbon.core.util.os") as fake_os:
+        del fake_os.sched_getaffinity
+        with mock.patch(
+            "codecarbon.core.util.psutil.Process", return_value=fake_process
+        ):
+            assert _affinity_cpu_count() == 2
 
 
 def test_count_available_cpus_caps_slurm_count():
