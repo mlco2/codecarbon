@@ -41,7 +41,14 @@ Note that RAPL counters do not exist at all in most containers and virtual machi
 
 ## Can CodeCarbon calculate carbon intensity for specific Canadian provinces or US states?
 
-Sub-national regions (such as provinces in Canada or states in the United States) are only supported if you configure CodeCarbon to use the Electricity Maps API.
+CodeCarbon includes static sub-national carbon intensity datasets for several regions:
+
+- **Canada**: [canada_emissions.json](https://github.com/mlco2/codecarbon/blob/master/codecarbon/data/private_infra/2024/canada_emissions.json)
+- **North of EU**: [nordic_emissions.json](https://github.com/mlco2/codecarbon/blob/master/codecarbon/data/private_infra/nordic_emissions.json)
+- **USA**: [usa_emissions.json](https://github.com/mlco2/codecarbon/blob/master/codecarbon/data/private_infra/2023/usa_emissions.json)
+- **China**: [china_provincial_emissions.json](https://github.com/mlco2/codecarbon/blob/master/codecarbon/data/private_infra/2023/china_provincial_emissions.json)
+
+It also supports real-time data for Great Britain without Electricity Maps (see [#1257](https://github.com/mlco2/codecarbon/issues/1257)). For other sub-national regions, you can configure CodeCarbon to use the Electricity Maps API.
 
 ## Can I adapt CodeCarbon for a private cloud with custom hardware specifications?
 
