@@ -108,6 +108,10 @@ class TestOfflineEmissionsTracker(unittest.TestCase):
         )
         self.assertEqual(tracker._country_2letter_iso_code, "FR")
 
+    def test_offline_tracker_resolves_country_name_of_lowercase_iso_code(self):
+        tracker = OfflineEmissionsTracker(country_iso_code="fra", output_methods=[])
+        self.assertEqual(tracker._get_geo_metadata().country_name, "France")
+
     def test_track_emissions_runs_function_when_tracker_construction_fails(self):
         # The decorator must never stop the user's function from running,
         # even though direct construction raises.

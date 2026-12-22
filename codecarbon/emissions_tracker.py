@@ -1727,6 +1727,9 @@ class OfflineEmissionsTracker(BaseEmissionsTracker):
                 )
             self._country_2letter_iso_code: str = self._country_2letter_iso_code.upper()
 
+        if isinstance(self._country_iso_code, str):
+            self._country_iso_code = self._country_iso_code.upper()
+
         super().__init__(*args, **kwargs)
 
     def _resolve_offline_country_name(self) -> None:
