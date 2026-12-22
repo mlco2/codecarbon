@@ -904,6 +904,23 @@ class TestGpu(FakeGPUEnv):
             result = gpu._get_gpu_ids()
             assert result == expected_ids
 
+    def test_get_gpu_ids_nvidia_uuid(self):
+        """
+        NVML reports UUIDs as "GPU-<uuid>", which is also how CUDA_VISIBLE_DEVICES
+        names a GPU: only a leading "MIG-" is stripped, not the "G" of "GPU-".
+        """
+        from codecarbon.external.hardware import GPU
+
+        self.DETAILS["handle_0"]["uuid"] = b"GPU-4e817856-1fb8-192a-7ab7-0e0e4476c184"
+        self.DETAILS["handle_1"]["uuid"] = b"GPU-a9f2c3d1-0b7e-4c55-9e21-6d3f8b1a2c47"
+
+        for test_ids, expected_ids in [
+            (["GPU-4e817856-1fb8-192a-7ab7-0e0e4476c184"], [0]),
+            (["GPU-a9f2c3d1"], [1]),
+        ]:
+            gpu = GPU(test_ids)
+            assert gpu._get_gpu_ids() == expected_ids
+
 
 class TestGpuNotAvailable(IsolatedGPUModules):
     def setup_method(self):

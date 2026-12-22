@@ -183,7 +183,7 @@ class GPU(BaseHardware):
                 # Does it match a prefix of any UUID on the system after stripping any 'MIG-'
                 # id prefix per https://docs.nvidia.com/cuda/cuda-c-programming-guide/index.html#cuda-environment-variables ?
                 else:
-                    stripped_gpu_id_str = gpu_id.lstrip("MIG-")
+                    stripped_gpu_id_str = gpu_id.removeprefix("MIG-")
                     for uuid, id in uuids_to_ids.items():
                         if uuid.startswith(stripped_gpu_id_str):
                             logger.debug(
