@@ -2013,6 +2013,7 @@ def track_emissions(
                     tracker = OfflineEmissionsTracker(
                         project_name=project_name,
                         measure_power_secs=measure_power_secs,
+                        api_call_interval=api_call_interval,
                         output_dir=output_dir,
                         output_file=output_file,
                         output_methods=output_methods,
@@ -2024,6 +2025,8 @@ def track_emissions(
                         prometheus_url=prometheus_url,
                         output_handlers=output_handlers,
                         gpu_ids=gpu_ids,
+                        emissions_endpoint=emissions_endpoint,
+                        experiment_name=experiment_name,
                         electricitymaps_api_token=_electricitymaps_token,
                         tracking_mode=tracking_mode,
                         log_level=log_level,

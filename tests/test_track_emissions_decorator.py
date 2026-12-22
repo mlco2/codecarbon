@@ -70,3 +70,16 @@ class TestTrackEmissionsDecoratorParity(unittest.TestCase):
         self.assertIs(kwargs["force_mode_cpu_load"], True)
         self.assertIs(kwargs["force_mode_constant"], True)
         self.assertEqual(kwargs["metadata"], {"team": "green"})
+
+    def test_offline_forwards_live_output_cadence_http_output_and_experiment_name(self):
+        kwargs = self._run_decorated(
+            "OfflineEmissionsTracker",
+            offline=True,
+            country_iso_code="FRA",
+            api_call_interval=2,
+            emissions_endpoint="http://localhost:8008/emissions",
+            experiment_name="offline-run",
+        )
+        self.assertEqual(kwargs["api_call_interval"], 2)
+        self.assertEqual(kwargs["emissions_endpoint"], "http://localhost:8008/emissions")
+        self.assertEqual(kwargs["experiment_name"], "offline-run")
