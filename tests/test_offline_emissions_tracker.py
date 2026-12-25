@@ -7,11 +7,13 @@ from unittest import mock
 
 import pandas as pd
 
+from codecarbon.core.emissions import Emissions
 from codecarbon.emissions_tracker import (
     EmissionsTracker,
     OfflineEmissionsTracker,
     track_emissions,
 )
+from codecarbon.input import DataSource
 from tests.testutils import get_custom_mock_open, get_test_data_source
 
 
@@ -107,6 +109,35 @@ class TestOfflineEmissionsTracker(unittest.TestCase):
             country_iso_code="FRA", country_2letter_iso_code="fr", save_to_file=False
         )
         self.assertEqual(tracker._country_2letter_iso_code, "FR")
+
+    def test_offline_tracker_resolves_country_name_of_lowercase_iso_code(self):
+        tracker = OfflineEmissionsTracker(country_iso_code="fra", output_methods=[])
+        with self.assertNoLogs("codecarbon", level="ERROR"):
+            self.assertEqual(tracker._get_geo_metadata().country_name, "France")
+
+    def test_offline_tracker_raises_on_invalid_country_iso_code(self):
+        with self.assertRaises(TypeError):
+            OfflineEmissionsTracker(country_iso_code=250)
+
+    def test_offline_tracker_lowercases_cloud_provider_and_region(self):
+        tracker = OfflineEmissionsTracker(
+            country_iso_code="USA",
+            cloud_provider="GCP",
+            cloud_region="US-CENTRAL1",
+            output_methods=[],
+        )
+        self.assertEqual(tracker._cloud_provider, "gcp")
+        self.assertEqual(tracker._cloud_region, "us-central1")
+        with self.assertNoLogs("codecarbon", level="ERROR"):
+            cloud = tracker._get_cloud_metadata()
+        emissions = Emissions(DataSource())
+        self.assertEqual(emissions.get_cloud_country_iso_code(cloud), "USA")
+
+    def test_offline_tracker_raises_on_invalid_cloud_region(self):
+        with self.assertRaises(TypeError):
+            OfflineEmissionsTracker(
+                country_iso_code="USA", cloud_provider="gcp", cloud_region=42
+            )
 
     def test_track_emissions_runs_function_when_tracker_construction_fails(self):
         # The decorator must never stop the user's function from running,
