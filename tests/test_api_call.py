@@ -630,3 +630,126 @@ class TestApi(unittest.TestCase):
 
             with self.assertRaises(requests.exceptions.HTTPError):
                 api.get_project("proj-1")
+
+    def _make_emission_payload(self, timestamp):
+        return dataclasses.asdict(
+            EmissionsData(
+                timestamp=timestamp,
+                project_name="",
+                run_id=uuid4(),
+                experiment_id="test",
+                duration=1.5,
+                emissions=2.0,
+                emissions_rate=2.0,
+                cpu_energy=2,
+                gpu_energy=0,
+                ram_energy=1,
+                cpu_power=3.0,
+                gpu_power=0,
+                ram_power=0.15,
+                energy_consumed=3.0,
+                water_consumed=0.0,
+                country_name="Groland",
+                country_iso_code="GRD",
+                region="EU",
+                on_cloud="N",
+                cloud_provider="",
+                cloud_region="",
+                os="Linux",
+                python_version="3.8.0",
+                codecarbon_version="2.1.3",
+                gpu_count=4,
+                gpu_model="NVIDIA",
+                cpu_count=12,
+                cpu_model="Intel",
+                longitude=-7.6174,
+                latitude=33.5822,
+                ram_total_size=83948.22,
+                tracking_mode="Machine",
+                cpu_utilization_percent=12.5,
+                gpu_utilization_percent=34.5,
+                ram_utilization_percent=56.5,
+                wue=0.8,
+            )
+        )
+
+    def test_add_emission_preserves_naive_measurement_timestamp(self):
+        from datetime import datetime
+
+        with requests_mock.Mocker() as m:
+            adapter = m.post("http://test.com/emissions", status_code=201)
+            api = ApiClient(
+                experiment_id="experiment_id",
+                endpoint_url="http://test.com",
+                create_run_automatically=False,
+            )
+            api.run_id = "run-1"
+
+            assert api.add_emission(
+                self._make_emission_payload("2024-01-15T10:00:00")
+            )
+            sent_ts = adapter.last_request.json()["timestamp"]
+            parsed = datetime.fromisoformat(sent_ts)
+            assert sent_ts.startswith("2024-01-15T10:00:00")
+            assert parsed.tzinfo is not None
+
+    def test_add_emission_preserves_timezone_aware_timestamp(self):
+        with requests_mock.Mocker() as m:
+            adapter = m.post("http://test.com/emissions", status_code=201)
+            api = ApiClient(
+                experiment_id="experiment_id",
+                endpoint_url="http://test.com",
+                create_run_automatically=False,
+            )
+            api.run_id = "run-1"
+
+            assert api.add_emission(
+                self._make_emission_payload("2024-01-15T10:00:00+02:00")
+            )
+            assert adapter.last_request.json()["timestamp"] == (
+                "2024-01-15T10:00:00+02:00"
+            )
+
+    def test_add_emission_falls_back_on_missing_or_invalid_timestamp(self):
+        from datetime import datetime
+
+        for bad_ts in (None, "", "not-a-timestamp"):
+            with requests_mock.Mocker() as m:
+                adapter = m.post("http://test.com/emissions", status_code=201)
+                api = ApiClient(
+                    experiment_id="experiment_id",
+                    endpoint_url="http://test.com",
+                    create_run_automatically=False,
+                )
+                api.run_id = "run-1"
+
+                payload = self._make_emission_payload(bad_ts)
+                assert api.add_emission(payload)
+                sent_ts = adapter.last_request.json()["timestamp"]
+                parsed = datetime.fromisoformat(sent_ts)
+                assert parsed.tzinfo is not None
+
+    def test_create_run_reuses_start_timestamp_on_retry(self):
+        with requests_mock.Mocker() as m:
+            adapter = m.post(
+                "http://test.com/runs",
+                [
+                    {"status_code": 500, "text": "down"},
+                    {"status_code": 201, "json": {"id": "run-retry-1"}},
+                ],
+            )
+            api = ApiClient(
+                experiment_id="experiment_id",
+                endpoint_url="http://test.com",
+                conf=conf,
+                create_run_automatically=False,
+            )
+            initial_ts = api.start_timestamp
+
+            with self.assertRaises(requests.exceptions.HTTPError):
+                api._create_run("experiment_id")
+
+            assert api._create_run("experiment_id") == "run-retry-1"
+            assert len(adapter.request_history) == 2
+            assert adapter.request_history[0].json()["timestamp"] == initial_ts
+            assert adapter.request_history[1].json()["timestamp"] == initial_ts
