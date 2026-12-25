@@ -357,6 +357,8 @@ class BaseEmissionsTracker(ABC):
         self._task_stop_measurement_values = {}
         self._tasks: Dict[str, Task] = {}
         self._active_task: Optional[str] = None
+        # Name given to start_task, which differs from _active_task when reused
+        self._active_task_alias: Optional[str] = None
         self._active_task_emissions_at_start: Optional[EmissionsData] = None
         self._scheduler_paused_by_task = False
         self._hardware = []
@@ -1036,6 +1038,7 @@ class BaseEmissionsTracker(ABC):
             return
         if not task_name:
             task_name = uuid.uuid4().__str__()
+        requested_name = task_name
         if task_name in self._tasks.keys():
             task_name += "_" + uuid.uuid4().__str__()
         # start_task() can be used without start(): create the API run here too.
@@ -1066,6 +1069,7 @@ class BaseEmissionsTracker(ABC):
             }
         )
         self._active_task = task_name
+        self._active_task_alias = requested_name
 
     def _resume_scheduler_if_paused_by_task(self) -> None:
         """
@@ -1086,16 +1090,20 @@ class BaseEmissionsTracker(ABC):
         emissions.
         :return: EmissionData for an execution task
         """
-        if self._scheduler_monitor_power:
-            self._scheduler_monitor_power.stop()
-
-        task_name = task_name if task_name else self._active_task
-        if self._tasks.get(task_name) is None:
+        if self._active_task is None:
             logger.warning("stop_task : No active task to stop.")
-            # Still resume, so an unknown task name does not leave the periodic
+            # Still resume, so an ignored call does not leave the periodic
             # scheduler paused for the rest of the run.
             self._resume_scheduler_if_paused_by_task()
             return None
+        if task_name and task_name not in (self._active_task, self._active_task_alias):
+            logger.warning(f"stop_task : Task '{task_name}' is not running, ignoring.")
+            self._resume_scheduler_if_paused_by_task()
+            return None
+        task_name = self._active_task
+
+        if self._scheduler_monitor_power:
+            self._scheduler_monitor_power.stop()
         self._measure_power_and_energy()
         # No API run creation here: this record is not sent anywhere, and a
         # blocking HTTP call would be counted in the task duration.
@@ -1139,6 +1147,7 @@ class BaseEmissionsTracker(ABC):
         self._tasks[task_name].emissions_data = task_emission_data
         self._tasks[task_name].is_active = False
         self._active_task = None
+        self._active_task_alias = None
         self._active_task_emissions_at_start = None  # Clear task-specific start data
 
         self._resume_scheduler_if_paused_by_task()
