@@ -33,6 +33,26 @@ def get_datetime_with_timezone():
     return str(arrow.now().isoformat())
 
 
+def _normalize_timestamp(timestamp: str | None) -> str:
+    """Keep the measurement timestamp and attach local timezone if missing."""
+    from datetime import datetime
+
+    if not timestamp:
+        return get_datetime_with_timezone()
+    # Python 3.10's fromisoformat() doesn't accept a trailing "Z"
+    value = timestamp[:-1] + "+00:00" if timestamp.endswith("Z") else timestamp
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        logger.warning(
+            f"ApiClient: invalid timestamp {timestamp!r}, falling back to current time."
+        )
+        return get_datetime_with_timezone()
+    if parsed.tzinfo is None:
+        parsed = parsed.astimezone()
+    return parsed.isoformat()
+
+
 class ApiClient:  # (AsyncClient)
     """
     This class call the Code Carbon API
@@ -63,6 +83,7 @@ class ApiClient:  # (AsyncClient)
         self.api_key = api_key
         self.conf = conf
         self.access_token = access_token
+        self.start_timestamp = get_datetime_with_timezone()
         if self.experiment_id is not None and create_run_automatically:
             self._create_run(self.experiment_id)
 
@@ -199,7 +220,7 @@ class ApiClient:  # (AsyncClient)
             )
             return False
         emission = EmissionCreate(
-            timestamp=get_datetime_with_timezone(),
+            timestamp=_normalize_timestamp(carbon_emission.get("timestamp")),
             run_id=self.run_id,
             duration=carbon_emission["duration"],
             emissions_sum=carbon_emission["emissions"],
@@ -263,7 +284,7 @@ class ApiClient:  # (AsyncClient)
             return None
         try:
             run = RunCreate(
-                timestamp=get_datetime_with_timezone(),
+                timestamp=self.start_timestamp,
                 experiment_id=experiment_id,
                 os=self.conf.get("os"),
                 python_version=self.conf.get("python_version"),
