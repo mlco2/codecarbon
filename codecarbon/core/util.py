@@ -1,3 +1,4 @@
+import math
 import os
 import re
 import subprocess
@@ -144,6 +145,114 @@ def _windows_get_physical_sockets():
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ValueError) as e:
         logger.error(f"Error detecting physical sockets on Windows: {e}")
         return 1  # Fallback:at least one socket
+
+
+def _read_cgroup_cpu_limit(cgroup_dir, v2):
+    try:
+        if v2:
+            with open(os.path.join(cgroup_dir, "cpu.max")) as f:
+                quota, period = f.read().split()[:2]
+
+            if quota == "max":
+                return None
+        else:
+            with open(os.path.join(cgroup_dir, "cpu.cfs_quota_us")) as f:
+                quota = f.read().strip()
+
+            with open(os.path.join(cgroup_dir, "cpu.cfs_period_us")) as f:
+                period = f.read().strip()
+
+        quota = int(quota)
+        period = int(period)
+
+        if quota <= 0 or period <= 0:
+            return None
+
+        return quota / period
+
+    except (OSError, ValueError):
+        return None
+
+
+def _cgroup_cpu_limit(proc_cgroup="/proc/self/cgroup", cgroup_root="/sys/fs/cgroup"):
+    try:
+        with open(proc_cgroup) as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return None
+
+    root = os.path.normpath(cgroup_root)
+    limits = []
+
+    for line in lines:
+        parts = line.split(":", 2)
+        if len(parts) != 3:
+            continue
+
+        controllers, path = parts[1], parts[2]
+
+        if not controllers:
+            mounts = [root]
+            v2 = True
+        elif "cpu" in controllers.split(","):
+            mounts = []
+            for name in ("cpu", "cpu,cpuacct", "cpuacct,cpu"):
+                mount = os.path.realpath(os.path.join(root, name))
+                if mount not in mounts:
+                    mounts.append(mount)
+            v2 = False
+        else:
+            continue
+
+        for mount in mounts:
+            cgroup_dir = os.path.normpath(os.path.join(mount, path.lstrip("/")))
+
+            # Keep the resolved cgroup path within its mount.
+            if os.path.commonpath([mount, cgroup_dir]) != mount:
+                cgroup_dir = mount
+
+            # Check this cgroup and each parent, stopping at the mount.
+            while True:
+                limit = _read_cgroup_cpu_limit(cgroup_dir, v2)
+                if limit is not None:
+                    limits.append(limit)
+
+                if cgroup_dir == mount:
+                    break
+
+                cgroup_dir = os.path.dirname(cgroup_dir)
+
+    return min(limits) if limits else None
+
+
+def _affinity_cpu_count():
+    # Prefer the native affinity API when the platform provides it.
+    if hasattr(os, "sched_getaffinity"):
+        try:
+            return len(os.sched_getaffinity(0))
+        except OSError:
+            pass
+
+    # psutil provides the affinity information on platforms such as Windows.
+    try:
+        return len(psutil.Process().cpu_affinity())
+    except (AttributeError, psutil.Error, OSError):
+        return None
+
+
+def count_available_cpus() -> int:
+    # Begin with the host CPU count, then apply any process-level limits.
+    available = count_cpus()
+
+    affinity_count = _affinity_cpu_count()
+    if affinity_count:
+        available = min(available, affinity_count)
+
+    quota_count = _cgroup_cpu_limit()
+    if quota_count is not None:
+        available = min(available, math.ceil(quota_count))
+
+    return max(1, available)
 
 
 def count_cpus() -> int:

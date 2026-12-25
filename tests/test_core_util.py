@@ -1,3 +1,4 @@
+import os
 import shutil
 import tempfile
 from unittest import mock
@@ -5,7 +6,10 @@ from unittest import mock
 import pytest
 
 from codecarbon.core.util import (
+    _affinity_cpu_count,
+    _cgroup_cpu_limit,
     backup,
+    count_available_cpus,
     count_cpus,
     detect_cpu_model,
     is_mac_arm,
@@ -100,6 +104,142 @@ def test_count_cpus_no_slurm():
     with mock.patch("codecarbon.core.util.SLURM_JOB_ID", None):
         with mock.patch("codecarbon.core.util.psutil.cpu_count", return_value=4):
             assert count_cpus() == 4
+
+
+def test_count_cpus_ignores_affinity_and_quota():
+    # count_cpus() reports host threads. Process-mode power uses this
+    # host-wide value when dividing the socket TDP.
+    with mock.patch("codecarbon.core.util.SLURM_JOB_ID", None):
+        with mock.patch("codecarbon.core.util.psutil.cpu_count", return_value=64):
+            with mock.patch("codecarbon.core.util._affinity_cpu_count", return_value=2):
+                with mock.patch(
+                    "codecarbon.core.util._cgroup_cpu_limit", return_value=2.0
+                ):
+                    assert count_cpus() == 64
+
+
+def _available(host, affinity, quota):
+    with mock.patch("codecarbon.core.util.SLURM_JOB_ID", None):
+        with mock.patch("codecarbon.core.util.psutil.cpu_count", return_value=host):
+            with mock.patch(
+                "codecarbon.core.util._affinity_cpu_count", return_value=affinity
+            ):
+                with mock.patch(
+                    "codecarbon.core.util._cgroup_cpu_limit", return_value=quota
+                ):
+                    return count_available_cpus()
+
+
+def test_count_available_cpus_no_limit():
+    assert _available(4, 4, None) == 4
+
+
+def test_count_available_cpus_respects_affinity():
+    # Covers taskset, docker --cpuset-cpus, and cpuset restrictions.
+    assert _available(8, 2, None) == 2
+
+
+def test_count_available_cpus_respects_cgroup_quota():
+    # Covers docker --cpus and Kubernetes CPU limits.
+    assert _available(8, 8, 2.0) == 2
+
+
+def test_count_available_cpus_rounds_fractional_quota_up():
+    assert _available(8, 8, 1.5) == 2
+
+
+def test_count_available_cpus_affinity_wins_over_larger_quota():
+    assert _available(8, 2, 6.0) == 2
+
+
+def test_count_available_cpus_affinity_unavailable_falls_back():
+    assert _available(4, None, None) == 4
+
+
+def test_affinity_cpu_count_uses_psutil_without_sched_getaffinity():
+    # On Windows, use psutil because os.sched_getaffinity is unavailable.
+    fake_process = mock.Mock()
+    fake_process.cpu_affinity.return_value = [0, 1]
+
+    with mock.patch("codecarbon.core.util.os") as fake_os:
+        del fake_os.sched_getaffinity
+        with mock.patch(
+            "codecarbon.core.util.psutil.Process", return_value=fake_process
+        ):
+            assert _affinity_cpu_count() == 2
+
+
+def test_count_available_cpus_caps_slurm_count():
+    with mock.patch("codecarbon.core.util.count_cpus", return_value=16):
+        with mock.patch("codecarbon.core.util._affinity_cpu_count", return_value=4):
+            with mock.patch(
+                "codecarbon.core.util._cgroup_cpu_limit", return_value=None
+            ):
+                assert count_available_cpus() == 4
+
+
+def _write(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        f.write(text)
+
+
+def test_cgroup_cpu_limit_parsing():
+    # Parsing is exercised against fixture files so the test needs no root and
+    # no real cgroup.
+    with tempfile.TemporaryDirectory() as rootdir:
+        proc = os.path.join(rootdir, "proc_cgroup")
+        root = os.path.join(rootdir, "cgroup")
+        # cgroup v2: "<quota> <period>" in a leaf cpu.max == 1.5 CPUs
+        _write(proc, "0::/mygroup\n")
+        _write(os.path.join(root, "mygroup", "cpu.max"), "150000 100000\n")
+        assert _cgroup_cpu_limit(proc, root) == pytest.approx(1.5)
+        # "max" means no quota -> None
+        _write(os.path.join(root, "mygroup", "cpu.max"), "max 100000\n")
+        assert _cgroup_cpu_limit(proc, root) is None
+    with tempfile.TemporaryDirectory() as rootdir:
+        # cgroup v1: cpu.cfs_quota_us / cpu.cfs_period_us == 2.0 CPUs
+        proc = os.path.join(rootdir, "proc_cgroup")
+        root = os.path.join(rootdir, "cgroup")
+        _write(proc, "5:cpu,cpuacct:/mygroup\n")
+        leaf = os.path.join(root, "cpu,cpuacct", "mygroup")
+        _write(os.path.join(leaf, "cpu.cfs_quota_us"), "200000\n")
+        _write(os.path.join(leaf, "cpu.cfs_period_us"), "100000\n")
+        assert _cgroup_cpu_limit(proc, root) == pytest.approx(2.0)
+
+
+def test_cgroup_cpu_limit_set_on_parent():
+    # The container's own cgroup has no limit, but its parent does.
+    with tempfile.TemporaryDirectory() as rootdir:
+        proc = os.path.join(rootdir, "proc_cgroup")
+        root = os.path.join(rootdir, "cgroup")
+        _write(proc, "0::/kubepods/pod1/container\n")
+        _write(
+            os.path.join(root, "kubepods", "pod1", "cpu.max"),
+            "300000 100000\n",
+        )
+        os.makedirs(os.path.join(root, "kubepods", "pod1", "container"))
+
+        assert _cgroup_cpu_limit(proc, root) == pytest.approx(3.0)
+
+
+def test_cgroup_cpu_limit_stays_inside_root():
+    # A cgroup path containing parent-directory components must not let
+    # the lookup escape the supplied cgroup root.
+    with tempfile.TemporaryDirectory() as rootdir:
+        proc = os.path.join(rootdir, "proc_cgroup")
+        root = os.path.join(rootdir, "a", "cgroup")
+        _write(proc, "0::/../../system.slice/foo.scope\n")
+
+        # This limit is outside cgroup_root and must not be considered.
+        _write(
+            os.path.join(rootdir, "system.slice", "foo.scope", "cpu.max"),
+            "100000 100000\n",
+        )
+        _write(os.path.join(rootdir, "a", "cpu.max"), "100000 100000\n")
+        _write(os.path.join(root, "cpu.max"), "400000 100000\n")
+
+        assert _cgroup_cpu_limit(proc, root) == pytest.approx(4.0)
 
 
 def test_count_cpus_slurm():
