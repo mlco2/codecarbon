@@ -245,7 +245,7 @@ The `tracking_mode` parameter controls how CodeCarbon measures power consumption
 
 - **`"machine"`** (default): Measures power for the entire machine — total RAM in use and total CPU load across all processes.
 - **`"process"`**: Isolates measurements to the tracked process — only the process's RAM usage and its share of CPU time are used to estimate power.
-- **`"container"`** (beta): Meant for code running in a container. It currently measures exactly like `"machine"`; container-specific measurements will be added to it in later releases, so its numbers may change between versions.
+- **`"container"`** (beta): Meant for code running in a container. It measures like `"machine"`, except that RAM power is sized from the container's memory limit when that is lower than the host's memory (SLURM jobs keep their allocation). More container-specific measurements will be added in later releases, so its numbers may change between versions.
 
 This setting affects **RAM and CPU** measurements. GPU power is always measured at the device level regardless of tracking mode.
 

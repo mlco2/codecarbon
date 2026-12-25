@@ -554,7 +554,9 @@ class BaseEmissionsTracker(ABC):
         :param tracking_mode: One of "machine", "process" or "container" (beta),
                               to measure the power consumption of the entire machine
                               or to try and isolate the tracked process.
-                              "container" currently behaves like "machine".
+                              "container" behaves like "machine", except that
+                              RAM power is sized from the container's memory
+                              limit when that is lower than the host's memory.
                               Defaults to "machine".
         :param log_level: Global codecarbon log level. Accepts one of:
                             {"debug", "info", "warning", "error", "critical"}.
@@ -1940,7 +1942,9 @@ def track_emissions(
     :param tracking_mode: One of "machine", "process" or "container" (beta),
                           to measure the power consumption of the entire machine
                           or to try and isolate the tracked process.
-                          "container" currently behaves like "machine".
+                          "container" behaves like "machine", except that
+                          RAM power is sized from the container's memory limit
+                          when that is lower than the host's memory.
                           Defaults to "machine".
     :param log_level: Global codecarbon log level. Accepts one of:
                       {"debug", "info", "warning", "error", "critical"}.
