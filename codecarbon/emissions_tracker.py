@@ -1713,6 +1713,15 @@ class OfflineEmissionsTracker(BaseEmissionsTracker):
                 raise TypeError(f"region must be a string, got {self._region!r}")
             self._region: str = self._region.lower()
 
+        # Cloud emissions data (impact.csv) stores providers and regions in
+        # lower case, and the lookups are exact matches.
+        for name in ("cloud_provider", "cloud_region"):
+            value = getattr(self, f"_{name}")
+            if value is not None:
+                if not isinstance(value, str):
+                    raise TypeError(f"{name} must be a string, got {value!r}")
+                setattr(self, f"_{name}", value.lower())
+
         if self._cloud_provider:
             if self._cloud_region is None:
                 logger.error(
@@ -1727,8 +1736,13 @@ class OfflineEmissionsTracker(BaseEmissionsTracker):
                 )
             self._country_2letter_iso_code: str = self._country_2letter_iso_code.upper()
 
-        if isinstance(self._country_iso_code, str):
-            self._country_iso_code = self._country_iso_code.upper()
+        if self._country_iso_code is not None:
+            if not isinstance(self._country_iso_code, str):
+                raise TypeError(
+                    "country_iso_code must be a string, "
+                    f"got {self._country_iso_code!r}"
+                )
+            self._country_iso_code: str = self._country_iso_code.upper()
 
         super().__init__(*args, **kwargs)
 
