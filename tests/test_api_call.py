@@ -1,12 +1,16 @@
 import dataclasses
+import os
+import time
 import unittest
+from contextlib import contextmanager
+from datetime import datetime, timezone
 from unittest.mock import patch
 from uuid import uuid4
 
 import requests
 import requests_mock
 
-from codecarbon.core.api_client import ApiClient
+from codecarbon.core.api_client import ApiClient, _attach_local_timezone
 from codecarbon.core.schemas import ExperimentCreate, OrganizationCreate, ProjectCreate
 from codecarbon.output import EmissionsData
 
@@ -674,9 +678,18 @@ class TestApi(unittest.TestCase):
             )
         )
 
-    def test_add_emission_preserves_naive_measurement_timestamp(self):
-        from datetime import datetime
+    @contextmanager
+    def _local_timezone(self, name):
+        if not hasattr(time, "tzset"):
+            self.skipTest("time.tzset() is not available on this platform")
+        try:
+            with patch.dict(os.environ, {"TZ": name}):
+                time.tzset()
+                yield
+        finally:
+            time.tzset()
 
+    def _sent_emission_timestamp(self, timestamp):
         with requests_mock.Mocker() as m:
             adapter = m.post("http://test.com/emissions", status_code=201)
             api = ApiClient(
@@ -685,12 +698,31 @@ class TestApi(unittest.TestCase):
                 create_run_automatically=False,
             )
             api.run_id = "run-1"
+            assert api.add_emission(self._make_emission_payload(timestamp))
+            return adapter.last_request.json()["timestamp"]
 
-            assert api.add_emission(self._make_emission_payload("2024-01-15T10:00:00"))
-            sent_ts = adapter.last_request.json()["timestamp"]
-            parsed = datetime.fromisoformat(sent_ts)
-            assert sent_ts.startswith("2024-01-15T10:00:00")
-            assert parsed.tzinfo is not None
+    def test_add_emission_sends_naive_timestamp_with_local_offset(self):
+        with self._local_timezone("Europe/Paris"):
+            for naive, expected in (
+                ("2024-01-15T10:00:00", "2024-01-15T10:00:00+01:00"),
+                ("2024-07-15T10:00:00", "2024-07-15T10:00:00+02:00"),
+                # Repeated hour, long past: the second occurrence
+                ("2025-10-26T02:30:00", "2025-10-26T02:30:00+01:00"),
+            ):
+                with self.subTest(naive=naive):
+                    assert self._sent_emission_timestamp(naive) == expected
+
+    def test_repeated_hour_is_never_dated_in_the_future(self):
+        naive = datetime(2025, 10, 26, 2, 30)
+        with self._local_timezone("Europe/Paris"):
+            for now_utc, expected in (
+                ((0, 31), "2025-10-26T02:30:00+02:00"),
+                ((1, 31), "2025-10-26T02:30:00+01:00"),
+            ):
+                with self.subTest(now_utc=now_utc):
+                    now = datetime(2025, 10, 26, *now_utc, tzinfo=timezone.utc)
+                    sent = _attach_local_timezone(naive, now=now)
+                    assert sent.isoformat() == expected
 
     def test_add_emission_preserves_timezone_aware_timestamp(self):
         with requests_mock.Mocker() as m:
@@ -710,8 +742,6 @@ class TestApi(unittest.TestCase):
             )
 
     def test_add_emission_falls_back_on_missing_or_invalid_timestamp(self):
-        from datetime import datetime
-
         for bad_ts in (None, "", "not-a-timestamp"):
             with requests_mock.Mocker() as m:
                 adapter = m.post("http://test.com/emissions", status_code=201)

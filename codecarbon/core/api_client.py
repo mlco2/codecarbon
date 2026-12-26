@@ -8,7 +8,7 @@ TODO : use async call to API
 # from httpx import AsyncClient
 import dataclasses
 import json
-from datetime import timedelta, tzinfo
+from datetime import datetime, timedelta, timezone, tzinfo
 
 import requests
 
@@ -33,10 +33,21 @@ def get_datetime_with_timezone():
     return str(arrow.now().isoformat())
 
 
+def _attach_local_timezone(naive: datetime, now: datetime | None = None) -> datetime:
+    """
+    Attach the local timezone to a naive local time.
+
+    When the clocks go back, the same local hour happens twice. Measurements are
+    sent right after they are taken, so use the latest one that is not in the future.
+    """
+    now = now or datetime.now(timezone.utc)
+    first = naive.replace(fold=0).astimezone()
+    second = naive.replace(fold=1).astimezone()
+    return second if first < second <= now else first
+
+
 def _normalize_timestamp(timestamp: str | None) -> str:
     """Keep the measurement timestamp and attach local timezone if missing."""
-    from datetime import datetime
-
     if not timestamp:
         return get_datetime_with_timezone()
     # Python 3.10's fromisoformat() doesn't accept a trailing "Z"
@@ -49,7 +60,7 @@ def _normalize_timestamp(timestamp: str | None) -> str:
         )
         return get_datetime_with_timezone()
     if parsed.tzinfo is None:
-        parsed = parsed.astimezone()
+        parsed = _attach_local_timezone(parsed)
     return parsed.isoformat()
 
 
