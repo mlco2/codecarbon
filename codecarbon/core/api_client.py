@@ -83,7 +83,8 @@ class ApiClient:  # (AsyncClient)
         self.api_key = api_key
         self.conf = conf
         self.access_token = access_token
-        self.start_timestamp = get_datetime_with_timezone()
+        # Set by the first _create_run() attempt, then reused by its retries.
+        self.start_timestamp = None
         if self.experiment_id is not None and create_run_automatically:
             self._create_run(self.experiment_id)
 
@@ -282,6 +283,8 @@ class ApiClient:  # (AsyncClient)
                 "ApiClient FATAL The ApiClient._create_run() needs an experiment_id !"
             )
             return None
+        if self.start_timestamp is None:
+            self.start_timestamp = get_datetime_with_timezone()
         try:
             run = RunCreate(
                 timestamp=self.start_timestamp,

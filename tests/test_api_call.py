@@ -1,5 +1,6 @@
 import dataclasses
 import unittest
+from unittest.mock import patch
 from uuid import uuid4
 
 import requests
@@ -685,9 +686,7 @@ class TestApi(unittest.TestCase):
             )
             api.run_id = "run-1"
 
-            assert api.add_emission(
-                self._make_emission_payload("2024-01-15T10:00:00")
-            )
+            assert api.add_emission(self._make_emission_payload("2024-01-15T10:00:00"))
             sent_ts = adapter.last_request.json()["timestamp"]
             parsed = datetime.fromisoformat(sent_ts)
             assert sent_ts.startswith("2024-01-15T10:00:00")
@@ -729,8 +728,19 @@ class TestApi(unittest.TestCase):
                 parsed = datetime.fromisoformat(sent_ts)
                 assert parsed.tzinfo is not None
 
-    def test_create_run_reuses_start_timestamp_on_retry(self):
-        with requests_mock.Mocker() as m:
+    def test_create_run_is_dated_at_first_attempt_and_keeps_it_on_retry(self):
+        # The tracker builds the client in __init__ but only creates the run in
+        # start(), which can come much later.
+        built_at = "2024-01-15T09:00:00+00:00"
+        started_at = "2024-01-15T11:00:00+00:00"
+        retried_at = "2024-01-15T11:30:00+00:00"
+        with (
+            requests_mock.Mocker() as m,
+            patch(
+                "codecarbon.core.api_client.get_datetime_with_timezone",
+                return_value=built_at,
+            ) as mock_now,
+        ):
             adapter = m.post(
                 "http://test.com/runs",
                 [
@@ -744,12 +754,13 @@ class TestApi(unittest.TestCase):
                 conf=conf,
                 create_run_automatically=False,
             )
-            initial_ts = api.start_timestamp
 
+            mock_now.return_value = started_at
             with self.assertRaises(requests.exceptions.HTTPError):
                 api._create_run("experiment_id")
 
+            mock_now.return_value = retried_at
             assert api._create_run("experiment_id") == "run-retry-1"
-            assert len(adapter.request_history) == 2
-            assert adapter.request_history[0].json()["timestamp"] == initial_ts
-            assert adapter.request_history[1].json()["timestamp"] == initial_ts
+
+            sent = [r.json()["timestamp"] for r in adapter.request_history]
+            assert sent == [started_at, started_at]
