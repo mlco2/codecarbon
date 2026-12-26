@@ -741,22 +741,24 @@ class TestApi(unittest.TestCase):
                 "2024-01-15T10:00:00+02:00"
             )
 
-    def test_add_emission_falls_back_on_missing_or_invalid_timestamp(self):
-        for bad_ts in (None, "", "not-a-timestamp"):
-            with requests_mock.Mocker() as m:
-                adapter = m.post("http://test.com/emissions", status_code=201)
-                api = ApiClient(
-                    experiment_id="experiment_id",
-                    endpoint_url="http://test.com",
-                    create_run_automatically=False,
-                )
-                api.run_id = "run-1"
-
-                payload = self._make_emission_payload(bad_ts)
-                assert api.add_emission(payload)
-                sent_ts = adapter.last_request.json()["timestamp"]
-                parsed = datetime.fromisoformat(sent_ts)
-                assert parsed.tzinfo is not None
+    def test_add_emission_warns_and_uses_now_without_a_valid_timestamp(self):
+        now = "2024-01-15T11:00:00+00:00"
+        for bad_ts, reason in (
+            (None, "missing timestamp"),
+            ("", "missing timestamp"),
+            ("not-a-timestamp", "invalid timestamp"),
+        ):
+            with (
+                self.subTest(timestamp=bad_ts),
+                patch(
+                    "codecarbon.core.api_client.get_datetime_with_timezone",
+                    return_value=now,
+                ),
+                patch("codecarbon.core.api_client.logger.warning") as mock_warning,
+            ):
+                assert self._sent_emission_timestamp(bad_ts) == now
+                mock_warning.assert_called_once()
+                assert reason in mock_warning.call_args.args[0]
 
     def test_create_run_is_dated_at_first_attempt_and_keeps_it_on_retry(self):
         # The tracker builds the client in __init__ but only creates the run in

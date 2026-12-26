@@ -49,6 +49,7 @@ def _attach_local_timezone(naive: datetime, now: datetime | None = None) -> date
 def _normalize_timestamp(timestamp: str | None) -> str:
     """Keep the measurement timestamp and attach local timezone if missing."""
     if not timestamp:
+        logger.warning("ApiClient: missing timestamp, falling back to current time.")
         return get_datetime_with_timezone()
     # Python 3.10's fromisoformat() doesn't accept a trailing "Z"
     value = timestamp[:-1] + "+00:00" if timestamp.endswith("Z") else timestamp
