@@ -8,7 +8,7 @@ TODO : use async call to API
 # from httpx import AsyncClient
 import dataclasses
 import json
-from datetime import timedelta, tzinfo
+from datetime import datetime, timedelta, timezone, tzinfo
 
 import requests
 
@@ -31,6 +31,38 @@ def get_datetime_with_timezone():
     import arrow
 
     return str(arrow.now().isoformat())
+
+
+def _attach_local_timezone(naive: datetime, now: datetime | None = None) -> datetime:
+    """
+    Attach the local timezone to a naive local time.
+
+    When the clocks go back, the same local hour happens twice. Measurements are
+    sent right after they are taken, so use the latest one that is not in the future.
+    """
+    now = now or datetime.now(timezone.utc)
+    first = naive.replace(fold=0).astimezone()
+    second = naive.replace(fold=1).astimezone()
+    return second if first < second <= now else first
+
+
+def _normalize_timestamp(timestamp: str | None) -> str:
+    """Keep the measurement timestamp and attach local timezone if missing."""
+    if not timestamp:
+        logger.warning("ApiClient: missing timestamp, falling back to current time.")
+        return get_datetime_with_timezone()
+    # Python 3.10's fromisoformat() doesn't accept a trailing "Z"
+    value = timestamp[:-1] + "+00:00" if timestamp.endswith("Z") else timestamp
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        logger.warning(
+            f"ApiClient: invalid timestamp {timestamp!r}, falling back to current time."
+        )
+        return get_datetime_with_timezone()
+    if parsed.tzinfo is None:
+        parsed = _attach_local_timezone(parsed)
+    return parsed.isoformat()
 
 
 class ApiClient:  # (AsyncClient)
@@ -63,6 +95,8 @@ class ApiClient:  # (AsyncClient)
         self.api_key = api_key
         self.conf = conf
         self.access_token = access_token
+        # Set by the first _create_run() attempt, then reused by its retries.
+        self.start_timestamp = None
         if self.experiment_id is not None and create_run_automatically:
             self._create_run(self.experiment_id)
 
@@ -199,7 +233,7 @@ class ApiClient:  # (AsyncClient)
             )
             return False
         emission = EmissionCreate(
-            timestamp=get_datetime_with_timezone(),
+            timestamp=_normalize_timestamp(carbon_emission.get("timestamp")),
             run_id=self.run_id,
             duration=carbon_emission["duration"],
             emissions_sum=carbon_emission["emissions"],
@@ -261,9 +295,11 @@ class ApiClient:  # (AsyncClient)
                 "ApiClient FATAL The ApiClient._create_run() needs an experiment_id !"
             )
             return None
+        if self.start_timestamp is None:
+            self.start_timestamp = get_datetime_with_timezone()
         try:
             run = RunCreate(
-                timestamp=get_datetime_with_timezone(),
+                timestamp=self.start_timestamp,
                 experiment_id=experiment_id,
                 os=self.conf.get("os"),
                 python_version=self.conf.get("python_version"),

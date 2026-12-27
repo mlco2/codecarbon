@@ -1,11 +1,16 @@
 import dataclasses
+import os
+import time
 import unittest
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from unittest.mock import patch
 from uuid import uuid4
 
 import requests
 import requests_mock
 
-from codecarbon.core.api_client import ApiClient
+from codecarbon.core.api_client import ApiClient, _attach_local_timezone
 from codecarbon.core.schemas import ExperimentCreate, OrganizationCreate, ProjectCreate
 from codecarbon.output import EmissionsData
 
@@ -630,3 +635,164 @@ class TestApi(unittest.TestCase):
 
             with self.assertRaises(requests.exceptions.HTTPError):
                 api.get_project("proj-1")
+
+    def _make_emission_payload(self, timestamp):
+        return dataclasses.asdict(
+            EmissionsData(
+                timestamp=timestamp,
+                project_name="",
+                run_id=uuid4(),
+                experiment_id="test",
+                duration=1.5,
+                emissions=2.0,
+                emissions_rate=2.0,
+                cpu_energy=2,
+                gpu_energy=0,
+                ram_energy=1,
+                cpu_power=3.0,
+                gpu_power=0,
+                ram_power=0.15,
+                energy_consumed=3.0,
+                water_consumed=0.0,
+                country_name="Groland",
+                country_iso_code="GRD",
+                region="EU",
+                on_cloud="N",
+                cloud_provider="",
+                cloud_region="",
+                os="Linux",
+                python_version="3.8.0",
+                codecarbon_version="2.1.3",
+                gpu_count=4,
+                gpu_model="NVIDIA",
+                cpu_count=12,
+                cpu_model="Intel",
+                longitude=-7.6174,
+                latitude=33.5822,
+                ram_total_size=83948.22,
+                tracking_mode="Machine",
+                cpu_utilization_percent=12.5,
+                gpu_utilization_percent=34.5,
+                ram_utilization_percent=56.5,
+                wue=0.8,
+            )
+        )
+
+    @contextmanager
+    def _local_timezone(self, name):
+        if not hasattr(time, "tzset"):
+            self.skipTest("time.tzset() is not available on this platform")
+        try:
+            with patch.dict(os.environ, {"TZ": name}):
+                time.tzset()
+                yield
+        finally:
+            time.tzset()
+
+    def _sent_emission_timestamp(self, timestamp):
+        with requests_mock.Mocker() as m:
+            adapter = m.post("http://test.com/emissions", status_code=201)
+            api = ApiClient(
+                experiment_id="experiment_id",
+                endpoint_url="http://test.com",
+                create_run_automatically=False,
+            )
+            api.run_id = "run-1"
+            assert api.add_emission(self._make_emission_payload(timestamp))
+            return adapter.last_request.json()["timestamp"]
+
+    def test_add_emission_sends_naive_timestamp_with_local_offset(self):
+        with self._local_timezone("Europe/Paris"):
+            for naive, expected in (
+                ("2024-01-15T10:00:00", "2024-01-15T10:00:00+01:00"),
+                ("2024-07-15T10:00:00", "2024-07-15T10:00:00+02:00"),
+                # Repeated hour, long past: the second occurrence
+                ("2025-10-26T02:30:00", "2025-10-26T02:30:00+01:00"),
+            ):
+                with self.subTest(naive=naive):
+                    assert self._sent_emission_timestamp(naive) == expected
+
+    def test_repeated_hour_is_never_dated_in_the_future(self):
+        naive = datetime(2025, 10, 26, 2, 30)
+        with self._local_timezone("Europe/Paris"):
+            for now_utc, expected in (
+                ((0, 31), "2025-10-26T02:30:00+02:00"),
+                ((1, 31), "2025-10-26T02:30:00+01:00"),
+            ):
+                with self.subTest(now_utc=now_utc):
+                    now = datetime(2025, 10, 26, *now_utc, tzinfo=timezone.utc)
+                    sent = _attach_local_timezone(naive, now=now)
+                    assert sent.isoformat() == expected
+
+    def test_add_emission_preserves_timezone_aware_timestamp(self):
+        with requests_mock.Mocker() as m:
+            adapter = m.post("http://test.com/emissions", status_code=201)
+            api = ApiClient(
+                experiment_id="experiment_id",
+                endpoint_url="http://test.com",
+                create_run_automatically=False,
+            )
+            api.run_id = "run-1"
+
+            assert api.add_emission(
+                self._make_emission_payload("2024-01-15T10:00:00+02:00")
+            )
+            assert adapter.last_request.json()["timestamp"] == (
+                "2024-01-15T10:00:00+02:00"
+            )
+
+    def test_add_emission_warns_and_uses_now_without_a_valid_timestamp(self):
+        now = "2024-01-15T11:00:00+00:00"
+        for bad_ts, reason in (
+            (None, "missing timestamp"),
+            ("", "missing timestamp"),
+            ("not-a-timestamp", "invalid timestamp"),
+        ):
+            with (
+                self.subTest(timestamp=bad_ts),
+                patch(
+                    "codecarbon.core.api_client.get_datetime_with_timezone",
+                    return_value=now,
+                ),
+                patch("codecarbon.core.api_client.logger.warning") as mock_warning,
+            ):
+                assert self._sent_emission_timestamp(bad_ts) == now
+                mock_warning.assert_called_once()
+                assert reason in mock_warning.call_args.args[0]
+
+    def test_create_run_is_dated_at_first_attempt_and_keeps_it_on_retry(self):
+        # The tracker builds the client in __init__ but only creates the run in
+        # start(), which can come much later.
+        built_at = "2024-01-15T09:00:00+00:00"
+        started_at = "2024-01-15T11:00:00+00:00"
+        retried_at = "2024-01-15T11:30:00+00:00"
+        with (
+            requests_mock.Mocker() as m,
+            patch(
+                "codecarbon.core.api_client.get_datetime_with_timezone",
+                return_value=built_at,
+            ) as mock_now,
+        ):
+            adapter = m.post(
+                "http://test.com/runs",
+                [
+                    {"status_code": 500, "text": "down"},
+                    {"status_code": 201, "json": {"id": "run-retry-1"}},
+                ],
+            )
+            api = ApiClient(
+                experiment_id="experiment_id",
+                endpoint_url="http://test.com",
+                conf=conf,
+                create_run_automatically=False,
+            )
+
+            mock_now.return_value = started_at
+            with self.assertRaises(requests.exceptions.HTTPError):
+                api._create_run("experiment_id")
+
+            mock_now.return_value = retried_at
+            assert api._create_run("experiment_id") == "run-retry-1"
+
+            sent = [r.json()["timestamp"] for r in adapter.request_history]
+            assert sent == [started_at, started_at]
