@@ -120,6 +120,7 @@ class _FakeTracker:
         self._total_energy = SimpleNamespace(kWh=0.0)
         self._api_call_interval = api_call_interval
         self.observers = []
+        self.intensity = 0.5
         self.intensity_calls = 0
 
     def add_energy_window_observer(self, callback):
@@ -130,7 +131,7 @@ class _FakeTracker:
 
     def _carbon_intensity_kg_per_kwh(self):
         self.intensity_calls += 1
-        return 0.5
+        return self.intensity
 
     def window(self, kwh: float) -> None:
         self._total_energy.kWh += kwh
@@ -190,6 +191,33 @@ def test_intensity_fetched_once_when_api_call_interval_disabled():
         for _ in range(5):
             tracker.window(0.1)
     assert tracker.intensity_calls == 1
+
+
+@pytest.mark.parametrize("interval", [-1, 4])
+def test_replacing_tracker_refreshes_intensity(interval):
+    first = _FakeTracker(api_call_interval=interval)
+    second = _FakeTracker(api_call_interval=interval)
+    second.intensity = 0.2
+    seen = []
+    app = _app(None, seen)
+
+    @app.get("/sample")
+    def sample():
+        # Give this request energy while leaving its callback pending until close().
+        first.window(1.0)
+
+    with TestClient(app) as client:
+        app.state.codecarbon_tracker = first
+        assert client.get("/sample").status_code == 200
+        assert seen == []
+
+        app.state.codecarbon_tracker = second
+        assert client.get("/work/2").status_code == 200
+        assert [kg for _, kg, _ in seen] == pytest.approx([0.5])
+        second.window(1.0)
+
+    assert [kg for _, kg, _ in seen] == pytest.approx([0.5, 0.2])
+    assert second.intensity_calls == 1
 
 
 def test_app_raising_is_reported_as_500():
