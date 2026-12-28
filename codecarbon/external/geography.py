@@ -24,26 +24,38 @@ class CloudMetadata:
 
     @classmethod
     def from_utils(cls) -> "CloudMetadata":
-        def extract_gcp_region(zone: str) -> str:
+        def extract_gcp_region(zone: Optional[str]) -> Optional[str]:
             """
             projects/705208488469/zones/us-central1-a -> us-central1
             """
+            if not isinstance(zone, str):
+                return None
             google_region_regex = r"[a-z]+-[a-z]+[0-9]+"
-            return re.search(google_region_regex, zone).group(0)
+            match = re.search(google_region_regex, zone)
+            return match.group(0) if match else None
+
+        def extract_azure_region(metadata: Dict) -> Optional[str]:
+            compute = metadata.get("compute")
+            return compute.get("location") if isinstance(compute, dict) else None
 
         extract_region_for_provider: Dict[str, Callable] = {
             "aws": lambda x: x["metadata"].get("region"),
-            "azure": lambda x: x["metadata"]["compute"].get("location"),
+            "azure": lambda x: extract_azure_region(x["metadata"]),
             "gcp": lambda x: extract_gcp_region(x["metadata"].get("zone")),
         }
 
         cloud_metadata: Dict = get_env_cloud_details()
 
-        if cloud_metadata is None or cloud_metadata["metadata"] == {}:
+        if (
+            cloud_metadata is None
+            or not isinstance(cloud_metadata.get("metadata"), dict)
+            or not cloud_metadata["metadata"]
+        ):
             return cls(provider=None, region=None)
 
-        provider: str = cloud_metadata["provider"].lower()
-        region: str = extract_region_for_provider.get(provider)(cloud_metadata)
+        provider: Optional[str] = (cloud_metadata.get("provider") or "").lower() or None
+        extractor = extract_region_for_provider.get(provider) if provider else None
+        region: Optional[str] = extractor(cloud_metadata) if extractor else None
         if region is None:
             logger.warning(
                 f"Cloud provider '{provider}' detected, but unable to read region. Using country value instead."
