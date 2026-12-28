@@ -260,7 +260,7 @@ def test_run_and_monitor_reports_output_dir(monkeypatch, capsys, tmp_path):
         monkeypatch, capsys, [SimpleNamespace(save_file_path=save_file_path)]
     )
 
-    assert f"Savedto:{save_file_path}" in out
+    assert "Savedto:" + "".join(save_file_path.split()) in out
 
 
 def test_run_and_monitor_reports_relative_path_from_cwd(monkeypatch, capsys, tmp_path):
@@ -269,7 +269,8 @@ def test_run_and_monitor_reports_relative_path_from_cwd(monkeypatch, capsys, tmp
         monkeypatch, capsys, [SimpleNamespace(save_file_path="emissions.csv")]
     )
 
-    assert f"Savedto:{os.path.join(os.getcwd(), 'emissions.csv')}" in out
+    expected_path = os.path.join(os.getcwd(), "emissions.csv")
+    assert "Savedto:" + "".join(expected_path.split()) in out
 
 
 def test_run_and_monitor_reports_no_path_without_file_output(monkeypatch, capsys):
