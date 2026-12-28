@@ -79,6 +79,7 @@ class CodeCarbonMiddleware:
             self._attached = None
         self._windows_since_refresh = 0
         self.attributor.close()
+        self._intensity = None
 
     def _on_window(self, total_energy_kwh: float) -> None:
         # Scheduler thread: refresh intensity no more often than the tracker
