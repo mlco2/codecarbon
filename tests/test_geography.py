@@ -85,6 +85,46 @@ class TestCloudMetadata(unittest.TestCase):
         self.assertIsNone(cloud.provider)
         self.assertIsNone(cloud.region)
 
+    @mock.patch(
+        "codecarbon.external.geography.get_env_cloud_details",
+        return_value={"provider": "GCP", "metadata": {"id": "123"}},
+    )
+    def test_cloud_metadata_GCP_missing_zone(self, mock_get_env_cloud_details):
+        cloud = CloudMetadata.from_utils()
+
+        self.assertEqual("gcp", cloud.provider)
+        self.assertIsNone(cloud.region)
+
+    @mock.patch(
+        "codecarbon.external.geography.get_env_cloud_details",
+        return_value={"provider": "GCP", "metadata": {"zone": "invalid-zone"}},
+    )
+    def test_cloud_metadata_GCP_unparseable_zone(self, mock_get_env_cloud_details):
+        cloud = CloudMetadata.from_utils()
+
+        self.assertEqual("gcp", cloud.provider)
+        self.assertIsNone(cloud.region)
+
+    @mock.patch(
+        "codecarbon.external.geography.get_env_cloud_details",
+        return_value={"provider": "Azure", "metadata": {"network": {}}},
+    )
+    def test_cloud_metadata_Azure_missing_compute(self, mock_get_env_cloud_details):
+        cloud = CloudMetadata.from_utils()
+
+        self.assertIsNone(cloud.provider)
+        self.assertIsNone(cloud.region)
+
+    @mock.patch(
+        "codecarbon.external.geography.get_env_cloud_details",
+        return_value={"provider": "unknown", "metadata": {"region": "x"}},
+    )
+    def test_cloud_metadata_unknown_provider(self, mock_get_env_cloud_details):
+        cloud = CloudMetadata.from_utils()
+
+        self.assertEqual("unknown", cloud.provider)
+        self.assertIsNone(cloud.region)
+
 
 class TestGeoMetadata(unittest.TestCase):
     def setUp(self) -> None:
