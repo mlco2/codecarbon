@@ -2790,6 +2790,7 @@
 - Windows (experimental)</p>
 <h2 id="can-i-use-codecarbon-in-a-docker-container">Can I use CodeCarbon in a Docker container?<a class="headerlink" href="#can-i-use-codecarbon-in-a-docker-container" title="Permanent link">&para;</a></h2>
 <p>Yes. CodeCarbon can be installed and used in Docker containers just like any other Python package using <code>pip install codecarbon</code>. Refer to the <a href="../../how-to/installation/">installation guide</a> for details.</p>
+<p>If the container has a memory limit, <code>tracking_mode="container"</code> (beta) sizes the RAM power estimate from that limit instead of the host's memory.</p>
 <h2 id="how-can-i-help">How can I help?<a class="headerlink" href="#how-can-i-help" title="Permanent link">&para;</a></h2>
 <p>If you find any functionality missing in the CodeCarbon repo, please <a href="https://github.com/mlco2/codecarbon/issues">open an issue</a> so that you (and others!) can help add it. We did our best to cover all use cases and options, but we count on the open source community to help make the package an even greater success. You can also discuss ideas on <a href="https://discord.gg/GS9js2XkJR">Discord</a> before diving into development.</p>
 <h2 id="is-my-data-sent-anywhere">Is my data sent anywhere?<a class="headerlink" href="#is-my-data-sent-anywhere" title="Permanent link">&para;</a></h2>

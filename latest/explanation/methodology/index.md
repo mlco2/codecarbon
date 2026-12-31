@@ -49,7 +49,7 @@ CodeCarbon does not separately model disk I/O, network transfer, displays, cooli
 
 ### Tracking modes
 
-The `tracking_mode` parameter (`"machine"` or `"process"`, default `"machine"`) controls the **scope** of attribution, independently of which measurement backend was selected. A third value, `"container"` (beta), currently measures exactly like `"machine"`, so everything said here about machine mode applies to it.
+The `tracking_mode` parameter (`"machine"` or `"process"`, default `"machine"`) controls the **scope** of attribution, independently of which measurement backend was selected. A third value, `"container"` (beta), measures like `"machine"`, except that RAM power is sized from the container's memory limit when that is lower (see [RAM](<#ram>)).
 
 **Machine mode** measures the whole hardware stack. It is the straightforward reading, and the right one on a dedicated machine.
 
@@ -199,6 +199,8 @@ Nvidia GPU energy is read through `nvidia-ml-py` (installed with the package), w
 ## RAM
 
 There is no hardware counter for RAM power on the platforms CodeCarbon supports, and reading the actual DIMM configuration needs root. So CodeCarbon runs a two-stage estimate in [`external/ram.py`](<https://github.com/mlco2/codecarbon/blob/master/codecarbon/external/ram.py>). The exception is the Raspberry Pi 5, where the PMIC measures the DRAM rails and that reading replaces the estimate. And some RAPL interface could expose RAM energy but they are rare.
+
+In `machine` and `container` modes, total RAM is the job's allocation in a SLURM job, and otherwise comes from `psutil`, which in a container usually reports the host's memory. In `container` mode, if `/sys/fs/cgroup` has a lower limit (`memory.max` in cgroup v2, `memory/memory.limit_in_bytes` in v1), the power estimate uses that limit instead, except in a SLURM job whose allocation was read. `machine` mode keeps the host total, for a container that monitors the whole machine. `ram_total_size` in the output is the same in both modes.
 
 **Stage 1 — guess the DIMM count** from total RAM, using a hardcoded step function (`RAM._estimate_dimm_count`):
 
