@@ -30,6 +30,7 @@
 - [scikit-learn](<https://docs.codecarbon.io/latest/how-to/scikit-learn/index.md>)
 - [Security Policy](<https://docs.codecarbon.io/latest/how-to/security/index.md>)
 - [Run on SLURM (ROCm/PyTorch)](<https://docs.codecarbon.io/latest/how-to/slurm/index.md>)
+- [Product telemetry](<https://docs.codecarbon.io/latest/how-to/telemetry/index.md>)
 - [Test on Scaleway](<https://docs.codecarbon.io/latest/how-to/test-on-scaleway/index.md>)
 - [HuggingFace Transformers](<https://docs.codecarbon.io/latest/how-to/transformers/index.md>)
 - [Troubleshooting](<https://docs.codecarbon.io/latest/how-to/troubleshooting/index.md>)

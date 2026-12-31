@@ -22,7 +22,7 @@
         <link rel="prev" href="../examples/">
       
       
-        <link rel="next" href="../enable-rapl/">
+        <link rel="next" href="../telemetry/">
       
       
         
@@ -1053,10 +1053,48 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#product-telemetry" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Product telemetry
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
       
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../telemetry/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Product telemetry
+
+    
+  </span>
+  
+  
+
+      </a>
     </li>
   
 
@@ -1139,10 +1177,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_6" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_7" >
         
           
-          <label class="md-nav__link" for="__nav_3_6" id="__nav_3_6_label" tabindex="">
+          <label class="md-nav__link" for="__nav_3_7" id="__nav_3_7_label" tabindex="">
             
   
   
@@ -1160,8 +1198,8 @@
           </label>
         
         
-          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_6_label" aria-expanded="false">
-            <label class="md-nav__title" for="__nav_3_6">
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_7_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_3_7">
               <span class="md-nav__icon md-icon"></span>
               
   
@@ -1256,10 +1294,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_7" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_8" >
         
           
-          <label class="md-nav__link" for="__nav_3_7" id="__nav_3_7_label" tabindex="">
+          <label class="md-nav__link" for="__nav_3_8" id="__nav_3_8_label" tabindex="">
             
   
   
@@ -1277,8 +1315,8 @@
           </label>
         
         
-          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_7_label" aria-expanded="false">
-            <label class="md-nav__title" for="__nav_3_7">
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_8_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_3_8">
               <span class="md-nav__icon md-icon"></span>
               
   
@@ -1373,10 +1411,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_8" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_9" >
         
           
-          <label class="md-nav__link" for="__nav_3_8" id="__nav_3_8_label" tabindex="">
+          <label class="md-nav__link" for="__nav_3_9" id="__nav_3_9_label" tabindex="">
             
   
   
@@ -1394,8 +1432,8 @@
           </label>
         
         
-          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_8_label" aria-expanded="false">
-            <label class="md-nav__title" for="__nav_3_8">
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_9_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_3_9">
               <span class="md-nav__icon md-icon"></span>
               
   
@@ -1544,10 +1582,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_9" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_10" >
         
           
-          <label class="md-nav__link" for="__nav_3_9" id="__nav_3_9_label" tabindex="">
+          <label class="md-nav__link" for="__nav_3_10" id="__nav_3_10_label" tabindex="">
             
   
   
@@ -1565,8 +1603,8 @@
           </label>
         
         
-          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_9_label" aria-expanded="false">
-            <label class="md-nav__title" for="__nav_3_9">
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_10_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_3_10">
               <span class="md-nav__icon md-icon"></span>
               
   
@@ -2483,6 +2521,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#product-telemetry" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Product telemetry
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -2979,6 +3028,9 @@ set environment variable <code>HTTPS_PROXY</code>, or <em>HTTP_PROXY</em> if cal
 </code></pre></div>
 <p>For more information, please read the <a href="https://requests.readthedocs.io/en/latest/user/advanced/#proxies">requests library proxy
 documentation</a></p>
+<h2 id="product-telemetry">Product telemetry<a class="headerlink" href="#product-telemetry" title="Permanent link">&para;</a></h2>
+<p>Product telemetry (<code>telemetry_level</code>: <code>disabled</code> or <code>minimal</code>, on by default at <code>minimal</code>) is configured separately from dashboard API settings. Set it in <code>.codecarbon.config</code>, via <code>CODECARBON_TELEMETRY_LEVEL</code>, or with <code>EmissionsTracker(telemetry_level=...)</code> (argument wins). <code>minimal</code> sends anonymous product telemetry once per process; see <a href="../telemetry/">Product telemetry</a>.</p>
+<p>See <a href="../telemetry/">Product telemetry</a> for what is collected and how to opt out.</p>
 
 
 
@@ -3035,13 +3087,13 @@ documentation</a></p>
         
         
           
-          <a href="../enable-rapl/" class="md-footer__link md-footer__link--next" aria-label="Next: Get accurate CPU measurements (Linux&#x2f;RAPL)">
+          <a href="../telemetry/" class="md-footer__link md-footer__link--next" aria-label="Next: Product telemetry">
             <div class="md-footer__title">
               <span class="md-footer__direction">
                 Next
               </span>
               <div class="md-ellipsis">
-                Get accurate CPU measurements (Linux/RAPL)
+                Product telemetry
               </div>
             </div>
             <div class="md-footer__button md-icon">
