@@ -1,21 +1,33 @@
+import os
 import subprocess
+import tempfile
 import unittest
 from textwrap import dedent
 from unittest import mock
 
 import numpy as np
 
-from codecarbon.external.ram import RAM, RAM_SLOT_POWER_X86
+from codecarbon.external.ram import (
+    RAM,
+    RAM_SLOT_POWER_X86,
+    _cgroup_memory_limit_bytes,
+)
 
 # TODO: need help: test multiprocess case
 
 
 class TestRAM(unittest.TestCase):
-    def test_container_mode_matches_machine_mode(self):
-        # "container" (beta) measures like "machine" until it gets its own logic.
-        with mock.patch(
-            "codecarbon.external.ram.psutil.virtual_memory",
-            return_value=mock.Mock(total=64 * 1024**3),
+    def test_container_mode_matches_machine_mode_without_a_cgroup_limit(self):
+        # Without a memory limit, "container" (beta) sizes RAM like "machine".
+        with (
+            mock.patch(
+                "codecarbon.external.ram.psutil.virtual_memory",
+                return_value=mock.Mock(total=64 * 1024**3),
+            ),
+            mock.patch(
+                "codecarbon.external.ram._cgroup_memory_limit_bytes",
+                return_value=None,
+            ),
         ):
             machine = RAM(tracking_mode="machine").total_power()
             container = RAM(tracking_mode="container").total_power()
@@ -267,6 +279,151 @@ class TestRAM(unittest.TestCase):
 
         self.assertAlmostEqual(result.W, 18.0, places=6)
         mock_calc.assert_called_once_with(12.0)
+
+    def _power_with_limit(self, total_gb, limit_bytes, tracking_mode="container"):
+        ram = RAM(tracking_mode=tracking_mode)
+        with (
+            mock.patch("codecarbon.external.ram.SLURM_JOB_ID", ""),
+            mock.patch(
+                "codecarbon.external.ram.psutil.virtual_memory",
+                return_value=mock.Mock(total=total_gb * 1024**3),
+            ),
+            mock.patch(
+                "codecarbon.external.ram._cgroup_memory_limit_bytes",
+                return_value=limit_bytes,
+            ),
+            mock.patch.object(
+                ram, "_calculate_ram_power", return_value=10.0
+            ) as mock_calc,
+        ):
+            ram.total_power()
+            machine_gb = ram.machine_memory_GB
+        return mock_calc, machine_gb
+
+    def test_container_mode_uses_a_lower_cgroup_memory_limit(self):
+        mock_calc, machine_gb = self._power_with_limit(1024, 16 * 1024**3)
+
+        mock_calc.assert_called_once_with(16.0)
+        self.assertEqual(machine_gb, 1024.0)
+
+    def test_machine_mode_ignores_the_cgroup_memory_limit(self):
+        # A container that monitors the whole host keeps the host's memory.
+        mock_calc, _ = self._power_with_limit(
+            1024, 16 * 1024**3, tracking_mode="machine"
+        )
+
+        mock_calc.assert_called_once_with(1024.0)
+
+    def test_container_mode_ignores_a_cgroup_limit_above_the_total(self):
+        # cgroup v1 reports "no limit" as a very large number
+        mock_calc, _ = self._power_with_limit(8, 9223372036854771712)
+
+        mock_calc.assert_called_once_with(8.0)
+
+    def test_container_mode_without_a_cgroup_limit_uses_the_total(self):
+        mock_calc, _ = self._power_with_limit(64, None)
+
+        mock_calc.assert_called_once_with(64.0)
+
+    def _slurm_container_power_with_limit(self, scontrol_output, limit_bytes):
+        ram = RAM(tracking_mode="container")
+        with (
+            mock.patch("codecarbon.external.ram.SLURM_JOB_ID", "123"),
+            mock.patch.object(
+                ram, "_read_slurm_scontrol", return_value=scontrol_output
+            ),
+            mock.patch(
+                "codecarbon.external.ram.psutil.virtual_memory",
+                return_value=mock.Mock(total=64 * 1024**3),
+            ),
+            mock.patch(
+                "codecarbon.external.ram._cgroup_memory_limit_bytes",
+                return_value=limit_bytes,
+            ),
+            mock.patch.object(
+                ram, "_calculate_ram_power", return_value=20.0
+            ) as mock_calc,
+        ):
+            ram.total_power()
+        return mock_calc
+
+    def test_container_mode_on_slurm_ignores_the_cgroup_limit(self):
+        mock_calc = self._slurm_container_power_with_limit(
+            "AllocTRES=cpu=4,mem=32G,node=1", 4 * 1024**3
+        )
+
+        mock_calc.assert_called_once_with(32)
+
+    def test_container_mode_on_slurm_without_scontrol_uses_the_cgroup_limit(self):
+        # SLURM variables can leak into a container that has no scontrol. Total
+        # RAM then falls back to the host's, so the container limit still applies.
+        mock_calc = self._slurm_container_power_with_limit(None, 4 * 1024**3)
+
+        mock_calc.assert_called_once_with(4.0)
+
+    def test_container_mode_logs_the_cgroup_limit_once(self):
+        ram = RAM(tracking_mode="container")
+        with (
+            mock.patch("codecarbon.external.ram.SLURM_JOB_ID", ""),
+            mock.patch(
+                "codecarbon.external.ram.psutil.virtual_memory",
+                return_value=mock.Mock(total=64 * 1024**3),
+            ),
+            mock.patch(
+                "codecarbon.external.ram._cgroup_memory_limit_bytes",
+                return_value=16 * 1024**3,
+            ),
+            self.assertLogs("codecarbon", level="INFO") as logs,
+        ):
+            ram.total_power()
+            ram.total_power()
+
+        sizing_lines = [line for line in logs.output if "cgroup memory limit" in line]
+        self.assertEqual(len(sizing_lines), 1)
+
+    def test_cgroup_memory_limit_reads_v2_then_v1(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            v2 = os.path.join(tmp, "memory.max")
+            v1 = os.path.join(tmp, "memory.limit_in_bytes")
+            with mock.patch(
+                "codecarbon.external.ram.CGROUP_MEMORY_LIMIT_FILES", (v2, v1)
+            ):
+                self.assertIsNone(_cgroup_memory_limit_bytes())
+                with open(v1, "w") as f:
+                    f.write("4294967296\n")
+                self.assertEqual(_cgroup_memory_limit_bytes(), 4 * 1024**3)
+                with open(v2, "w") as f:
+                    f.write("max\n")
+                self.assertIsNone(_cgroup_memory_limit_bytes())
+                with open(v2, "w") as f:
+                    f.write("2147483648\n")
+                self.assertEqual(_cgroup_memory_limit_bytes(), 2 * 1024**3)
+                with open(v2, "w") as f:
+                    f.write("not a number\n")
+                self.assertIsNone(_cgroup_memory_limit_bytes())
+
+    def test_cgroup_memory_limit_of_zero_means_no_limit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            v2 = os.path.join(tmp, "memory.max")
+            with open(v2, "w") as f:
+                f.write("0\n")
+            with mock.patch("codecarbon.external.ram.CGROUP_MEMORY_LIMIT_FILES", (v2,)):
+                limit = _cgroup_memory_limit_bytes()
+        self.assertIsNone(limit)
+        mock_calc, _ = self._power_with_limit(64, limit)
+        mock_calc.assert_called_once_with(64.0)
+
+    def test_cgroup_memory_limit_skips_an_unreadable_v2_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            v2 = os.path.join(tmp, "memory.max")
+            os.mkdir(v2)
+            v1 = os.path.join(tmp, "memory.limit_in_bytes")
+            with open(v1, "w") as f:
+                f.write("1073741824\n")
+            with mock.patch(
+                "codecarbon.external.ram.CGROUP_MEMORY_LIMIT_FILES", (v2, v1)
+            ):
+                self.assertEqual(_cgroup_memory_limit_bytes(), 1024**3)
 
     def test_total_power_returns_zero_on_exception(self):
         ram = RAM(tracking_mode="machine")

@@ -6,5 +6,6 @@ class TrackingMode(str, Enum):
 
     MACHINE = "machine"
     PROCESS = "process"
-    # Beta: measures like MACHINE until container-specific measurements land.
+    # Beta: measures like MACHINE, except that RAM power is sized from the
+    # container's memory limit when it is lower than the host's memory.
     CONTAINER = "container"
