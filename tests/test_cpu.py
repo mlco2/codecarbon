@@ -596,7 +596,7 @@ class TestTDP(unittest.TestCase):
                 return_value=None,
             ),
             mock.patch("codecarbon.core.cpu.is_psutil_available", return_value=True),
-            mock.patch("codecarbon.core.cpu.count_cpus", return_value=8),
+            mock.patch("codecarbon.core.cpu.count_available_cpus", return_value=8),
         ):
             tdp = TDP()
 
@@ -653,7 +653,7 @@ class TestTDP(unittest.TestCase):
                 return_value="Apple M5 Pro",
             ),
             mock.patch("codecarbon.core.cpu.is_psutil_available", return_value=True),
-            mock.patch("codecarbon.core.cpu.count_cpus", return_value=10),
+            mock.patch("codecarbon.core.cpu.count_available_cpus", return_value=10),
         ):
             tdp = TDP()
 
