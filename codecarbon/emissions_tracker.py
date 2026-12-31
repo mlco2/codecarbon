@@ -26,6 +26,10 @@ import psutil
 from codecarbon._version import __version__
 from codecarbon.core.config import get_hierarchical_config, normalize_gpu_ids
 from codecarbon.core.slurm import warn_on_multi_rank_double_counting
+from codecarbon.core.telemetry import Telemetry
+from codecarbon.core.telemetry.schemas import TelemetryLevel
+from codecarbon.core.telemetry.settings import TelemetrySettings
+from codecarbon.core.tracking_mode import TrackingMode
 from codecarbon.core.units import Energy, Power, Time, Water
 from codecarbon.core.util import count_cpus, count_physical_cpus, suppress
 from codecarbon.external.hardware import CPU, GPU, AppleSiliconChip, Raspberry
@@ -491,6 +495,7 @@ class BaseEmissionsTracker(ABC):
         rapl_include_dram: Optional[bool] = _sentinel,
         rapl_prefer_psys: Optional[bool] = _sentinel,
         metadata: Optional[Union[dict, str]] = _sentinel,
+        telemetry_level: Optional[str] = _sentinel,
         use_national_grid_eso_api: Optional[bool] = _sentinel,
     ):
         """
@@ -550,9 +555,12 @@ class BaseEmissionsTracker(ABC):
         :param electricitymaps_api_token: API token for electricitymaps.com (formerly co2signal.com)
         :param co2_signal_api_token: [DEPRECATED] Use electricitymaps_api_token instead.
                                      Old parameter name for backward compatibility.
-        :param tracking_mode: One of "process" or "machine" in order to measure the
-                              power consumption due to the entire machine or to try and
-                              isolate the tracked processe's in isolation.
+        :param tracking_mode: One of "machine", "process" or "container" (beta),
+                              to measure the power consumption of the entire machine
+                              or to try and isolate the tracked process.
+                              "container" behaves like "machine", except that
+                              RAM power is sized from the container's memory
+                              limit when that is lower than the host's memory.
                               Defaults to "machine".
         :param log_level: Global codecarbon log level. Accepts one of:
                             {"debug", "info", "warning", "error", "critical"}.
@@ -608,6 +616,9 @@ class BaseEmissionsTracker(ABC):
                          algorithms, dataset) that cannot be auto-detected by CodeCarbon.
                          Can also be set in config as a path to a JSON file:
                          ``metadata=metadata.json``.
+        :param telemetry_level: Telemetry tier (``disabled`` or ``minimal``).
+                                Overrides config file and ``CODECARBON_TELEMETRY_LEVEL`` when set.
+                                Defaults to ``minimal``.
         :param use_national_grid_eso_api: Opt-in: when True and the detected location is
                                  Great Britain, fetch live carbon intensity from the UK
                                  National Grid ESO Carbon Intensity API
@@ -619,8 +630,21 @@ class BaseEmissionsTracker(ABC):
                                  regional one. Defaults to False.
         """
 
-        # logger.info("base tracker init")
         self._external_conf = get_hierarchical_config()
+        # Resolve the tier from the constructor kwarg first so that
+        # ``EmissionsTracker(telemetry_level="disabled")`` really wins.
+        # Offline mode is chosen for no-network runs, so it must never call
+        # out, including for telemetry, regardless of config/env/kwarg.
+        if isinstance(self, OfflineEmissionsTracker):
+            telemetry_settings = TelemetrySettings.resolve(
+                external_conf={}, override=TelemetryLevel.disabled
+            )
+        else:
+            telemetry_settings = TelemetrySettings.resolve(
+                external_conf=self._external_conf,
+                override=None if telemetry_level is _sentinel else telemetry_level,
+            )
+        self._telemetry = Telemetry(telemetry_settings)
         self._set_from_conf(
             force_carbon_intensity_g_co2e_kwh,
             "force_carbon_intensity_g_co2e_kwh",
@@ -676,7 +700,7 @@ class BaseEmissionsTracker(ABC):
         self._set_from_conf(logging_logger, "logging_logger")
         self._set_from_conf(prometheus_url, "prometheus_url", "localhost:9091")
         self._set_from_conf(output_handlers, "output_handlers", [])
-        self._set_from_conf(tracking_mode, "tracking_mode", "machine")
+        self._set_from_conf(tracking_mode, "tracking_mode", TrackingMode.MACHINE.value)
         self._set_from_conf(on_csv_write, "on_csv_write", "append")
         self._set_from_conf(live_output_file, "live_output_file", None)
         self._set_from_conf(metadata, "metadata")
@@ -701,18 +725,27 @@ class BaseEmissionsTracker(ABC):
                 f"Using forced carbon intensity: {self.force_carbon_intensity_g_co2e_kwh} gCO2e/kWh."
             )
 
-        if self._tracking_mode not in ["machine", "process"]:
+        if self._tracking_mode not in {mode.value for mode in TrackingMode}:
+            valid = ", ".join(repr(mode.value) for mode in TrackingMode)
             raise ValueError(
-                "tracking_mode must be 'machine' or 'process', "
-                f"got {self._tracking_mode!r}"
+                f"tracking_mode must be one of {valid}, got {self._tracking_mode!r}"
             )
+        # Store the plain string, also when a TrackingMode member was passed:
+        # formatting a member gives "TrackingMode.CONTAINER" on Python 3.11+.
+        self._tracking_mode = TrackingMode(self._tracking_mode).value
+        self._conf["tracking_mode"] = self._tracking_mode
         set_logger_level(self._log_level)
         set_logger_format(self._logger_preamble)
         warn_on_multi_rank_double_counting(self._tracking_mode)
         self._initialize_runtime_state()
         self._initialize_scheduler_state()
         self._initialize_emissions_context()
+        self._telemetry.notice_once_if_implicit()
         self._init_output_methods(api_key=self._api_key)
+
+    @suppress(Exception)
+    def _send_telemetry_at_stop(self, emissions_data: EmissionsData) -> None:
+        self._telemetry.send_at_stop(self, emissions_data)
 
     def _init_output_methods(self, *, api_key: str = None):
         """
@@ -1215,6 +1248,7 @@ class BaseEmissionsTracker(ABC):
 
         emissions_data = self._prepare_emissions_data()
         emissions_data_delta = self._compute_emissions_delta(emissions_data)
+        self._send_telemetry_at_stop(emissions_data)
 
         self._persist_data(
             total_emissions=emissions_data,
@@ -1546,6 +1580,7 @@ class BaseEmissionsTracker(ABC):
                 if hardware.chip_part == "CPU":
                     self._total_cpu_energy += energy
                     self._cpu_power = power
+                    self._cpu_power_sum += power.W
                     logger.info(
                         f"Energy consumed for all CPUs : {self._total_cpu_energy.kWh:.6f} kWh"
                         + f". Total CPU Power : {self._cpu_power.W} W"
@@ -1553,6 +1588,7 @@ class BaseEmissionsTracker(ABC):
                 elif hardware.chip_part == "RAM":
                     self._total_ram_energy += energy
                     self._ram_power = power
+                    self._ram_power_sum += power.W
                     logger.info(
                         f"Energy consumed for RAMs : {self._total_ram_energy.kWh:.6f} kWh"
                         + f". Total RAM Power : {self._ram_power.W} W"
@@ -1705,6 +1741,15 @@ class OfflineEmissionsTracker(BaseEmissionsTracker):
                 raise TypeError(f"region must be a string, got {self._region!r}")
             self._region: str = self._region.lower()
 
+        # Cloud emissions data (impact.csv) stores providers and regions in
+        # lower case, and the lookups are exact matches.
+        for name in ("cloud_provider", "cloud_region"):
+            value = getattr(self, f"_{name}")
+            if value is not None:
+                if not isinstance(value, str):
+                    raise TypeError(f"{name} must be a string, got {value!r}")
+                setattr(self, f"_{name}", value.lower())
+
         if self._cloud_provider:
             if self._cloud_region is None:
                 logger.error(
@@ -1718,6 +1763,14 @@ class OfflineEmissionsTracker(BaseEmissionsTracker):
                     f"got {self._country_2letter_iso_code!r}"
                 )
             self._country_2letter_iso_code: str = self._country_2letter_iso_code.upper()
+
+        if self._country_iso_code is not None:
+            if not isinstance(self._country_iso_code, str):
+                raise TypeError(
+                    "country_iso_code must be a string, "
+                    f"got {self._country_iso_code!r}"
+                )
+            self._country_iso_code: str = self._country_iso_code.upper()
 
         super().__init__(*args, **kwargs)
 
@@ -1871,6 +1924,7 @@ def track_emissions(
     allow_multiple_runs: Optional[bool] = _sentinel,
     rapl_include_dram: Optional[bool] = _sentinel,
     rapl_prefer_psys: Optional[bool] = _sentinel,
+    telemetry_level: Optional[str] = _sentinel,
     metadata: Optional[Union[dict, str]] = _sentinel,
     use_national_grid_eso_api: Optional[bool] = _sentinel,
 ):
@@ -1912,9 +1966,12 @@ def track_emissions(
     :param electricitymaps_api_token: API token for electricitymaps.com (formerly co2signal.com)
     :param co2_signal_api_token: [DEPRECATED] Use electricitymaps_api_token instead.
                                  Old parameter name for backward compatibility.
-    :param tracking_mode: One of "process" or "machine" in order to measure the
-                          power consumption due to the entire machine or to try and
-                          isolate the tracked processe's in isolation.
+    :param tracking_mode: One of "machine", "process" or "container" (beta),
+                          to measure the power consumption of the entire machine
+                          or to try and isolate the tracked process.
+                          "container" behaves like "machine", except that
+                          RAM power is sized from the container's memory limit
+                          when that is lower than the host's memory.
                           Defaults to "machine".
     :param log_level: Global codecarbon log level. Accepts one of:
                       {"debug", "info", "warning", "error", "critical"}.
@@ -1967,6 +2024,7 @@ def track_emissions(
                               When True, measures CPU package + DRAM.
     :param rapl_prefer_psys: Prefer psys over package domains for RAPL on Linux
                              (default: False). When True, uses total platform power.
+    :param telemetry_level: Telemetry tier (``disabled`` or ``minimal``).
     :param metadata: Free-form metadata bag to enrich outputs. Either a dict or a path
                      to a JSON file containing a dict. See `EmissionsTracker`.
     :param use_national_grid_eso_api: Opt-in: when True and the detected location
@@ -2036,6 +2094,7 @@ def track_emissions(
                         allow_multiple_runs=allow_multiple_runs,
                         rapl_include_dram=rapl_include_dram,
                         rapl_prefer_psys=rapl_prefer_psys,
+                        telemetry_level=telemetry_level,
                         metadata=metadata,
                         use_national_grid_eso_api=use_national_grid_eso_api,
                     )
@@ -2077,6 +2136,7 @@ def track_emissions(
                         allow_multiple_runs=allow_multiple_runs,
                         rapl_include_dram=rapl_include_dram,
                         rapl_prefer_psys=rapl_prefer_psys,
+                        telemetry_level=telemetry_level,
                         metadata=metadata,
                         use_national_grid_eso_api=use_national_grid_eso_api,
                     )

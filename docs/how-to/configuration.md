@@ -241,10 +241,11 @@ and this source is only used as a fallback if that call fails.
 
 ## Tracking Mode
 
-The `tracking_mode` parameter controls how CodeCarbon measures power consumption. It accepts two values:
+The `tracking_mode` parameter controls how CodeCarbon measures power consumption. It accepts three values:
 
 - **`"machine"`** (default): Measures power for the entire machine — total RAM in use and total CPU load across all processes.
 - **`"process"`**: Isolates measurements to the tracked process — only the process's RAM usage and its share of CPU time are used to estimate power.
+- **`"container"`** (beta): Meant for code running in a container. It measures like `"machine"`, except that RAM power is sized from the container's memory limit when that is lower than the host's memory (SLURM jobs keep their allocation). More container-specific measurements will be added in later releases, so its numbers may change between versions.
 
 This setting affects **RAM and CPU** measurements. GPU power is always measured at the device level regardless of tracking mode.
 
@@ -345,3 +346,9 @@ os.environ["HTTPS_PROXY"] = "http://0.0.0.0:0000"
 
 For more information, please read the [requests library proxy
 documentation](https://requests.readthedocs.io/en/latest/user/advanced/#proxies)
+
+## Product telemetry
+
+Product telemetry (`telemetry_level`: `disabled` or `minimal`, on by default at `minimal`) is configured separately from dashboard API settings. Set it in `.codecarbon.config`, via `CODECARBON_TELEMETRY_LEVEL`, or with `EmissionsTracker(telemetry_level=...)` (argument wins). `minimal` sends anonymous product telemetry once per process; see [Product telemetry](telemetry.md).
+
+See [Product telemetry](telemetry.md) for what is collected and how to opt out.

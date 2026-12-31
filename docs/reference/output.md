@@ -85,7 +85,7 @@ or configuration.
 | longitude | Longitude of the machine | IP geolocation, full precision, see the coordinates note |
 | latitude | Latitude of the machine | IP geolocation, full precision, see the coordinates note |
 | ram_total_size | Total RAM available (GB) | `psutil.virtual_memory().total` |
-| tracking_mode | `machine` or `process` (default: `machine`) | Config |
+| tracking_mode | `machine`, `process` or `container` (beta) (default: `machine`) | Config |
 | cpu_utilization_percent | Average CPU utilization during tracking period (%) | Mean of `psutil.cpu_percent()` samples, taken every second |
 | gpu_utilization_percent | Average GPU utilization during tracking period (%) | Mean of NVML / AMDSMI utilization samples, taken every second |
 | ram_utilization_percent | Average RAM utilization during tracking period (%) | Mean of `psutil.virtual_memory().percent` samples |
@@ -120,7 +120,8 @@ from the truth. The selection order, including which options override which, is 
 
 `ram_power` and `ram_energy` are measured only on a Raspberry Pi 5, whose PMIC reports the
 DRAM rails. Elsewhere, commodity hardware exposes no RAM energy counter, so CodeCarbon
-estimates a DIMM count from the total RAM size, then applies 5 W per
+estimates a DIMM count from the total RAM size (in `container` mode, from the
+container's memory limit when that is lower), then applies 5 W per
 DIMM on x86 (1.5 W on ARM), with decreasing marginal power above four DIMMs and a floor of
 two DIMMs' worth (`RAM._calculate_ram_power` in `external/ram.py`). Treat these columns as an order-of-magnitude
 heuristic. If you can measure your own RAM power, override it with `force_ram_power`.

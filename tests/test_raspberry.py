@@ -224,6 +224,8 @@ def make_measurement_state(hardware):
         _total_ram_energy=Energy.from_energy(kWh=0),
         _cpu_power=Power.from_watts(0),
         _ram_power=Power.from_watts(0),
+        _cpu_power_sum=0.0,
+        _ram_power_sum=0.0,
         _power_measurement_count=0,
     )
 
@@ -239,6 +241,8 @@ def test_do_measurements_credits_cpu_energy(make_raspberry, mock_vcgencmd):
     assert tracker._total_cpu_energy.kWh == pytest.approx(CPU_WATTS / 1000, rel=1e-3)
     assert tracker._total_ram_energy.kWh == 0
     assert tracker._power_measurement_count == 1
+    assert tracker._cpu_power_sum == pytest.approx(CPU_WATTS)
+    assert tracker._ram_power_sum == 0
 
 
 def test_do_measurements_credits_ram_energy(make_raspberry, mock_vcgencmd):
@@ -251,3 +255,5 @@ def test_do_measurements_credits_ram_energy(make_raspberry, mock_vcgencmd):
     assert tracker._ram_power == Power.from_watts(RAM_WATTS)
     assert tracker._total_ram_energy.kWh == pytest.approx(RAM_WATTS / 1000, rel=1e-3)
     assert tracker._total_cpu_energy.kWh == 0
+    assert tracker._ram_power_sum == pytest.approx(RAM_WATTS)
+    assert tracker._cpu_power_sum == 0

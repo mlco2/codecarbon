@@ -399,6 +399,28 @@ class TestTDP(unittest.TestCase):
             model = f"Intel(R) Core(TM) i9-14900{suffix} CPU @ 3.20GHz"
             self.assertEqual(tdp._get_cpu_power_from_registry(model), power, model)
 
+    def test_get_cpu_power_from_registry_i7_1355u(self):
+        tdp = TDP()
+        model = "13th Gen Intel(R) Core(TM) i7-1355U"
+        self.assertEqual(tdp._get_cpu_power_from_registry(model), 15)
+
+    def test_get_cpu_power_from_registry_12th_13th_gen_laptops(self):
+        tdp = TDP()
+        for generation, model, power in (
+            ("12th", "i3-1215U", 15),
+            ("12th", "i5-1235U", 15),
+            ("12th", "i7-1255U", 15),
+            ("12th", "i5-12450H", 45),
+            ("12th", "i5-12500H", 45),
+            ("12th", "i7-12650H", 45),
+            ("13th", "i5-13420H", 45),
+            ("13th", "i5-13500H", 45),
+            ("13th", "i7-13620H", 45),
+            ("13th", "i7-13700H", 45),
+        ):
+            name = f"{generation} Gen Intel(R) Core(TM) {model}"
+            self.assertEqual(tdp._get_cpu_power_from_registry(name), power, name)
+
     def test_get_cpu_power_from_registry_returns_none_without_match(self):
         tdp = TDP.__new__(TDP)
         with (
