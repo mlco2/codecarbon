@@ -34,9 +34,29 @@ Note that RAPL counters do not exist at all in most containers and virtual machi
 
 ### For private infrastructure:
 
-- **Our World in Data**: When available, we use data from [ourworldindata.org](https://ourworldindata.org/grapher/carbon-intensity-electricity)
+- **Our World in Data**: By default, we use a static file ([global_energy_mix.json](https://github.com/mlco2/codecarbon/blob/master/codecarbon/data/private_infra/global_energy_mix.json)) built from [ourworldindata.org](https://ourworldindata.org/grapher/carbon-intensity-electricity) when available.
 - **Global Petrol Prices**: We use the electricity mix from [globalpetrolprices.com](https://www.globalpetrolprices.com/energy_mix.php) multiplied by the [carbon intensity of the source of electricity](https://github.com/mlco2/codecarbon/blob/master/codecarbon/data/private_infra/carbon_intensity_per_source.json)
+- **Electricity Maps API (optional)**: If you provide your own Electricity Maps API key, CodeCarbon can fetch regional carbon intensity from it instead of the static file.
 - **Default**: When no data is available, we default to 475 gCO2.eq/kWh from [IEA](https://www.iea.org/reports/global-energy-co2-status-report-2019/emissions)
+
+## Can CodeCarbon calculate carbon intensity for specific Canadian provinces or US states?
+
+CodeCarbon includes static sub-national carbon intensity datasets for several regions:
+
+- **Canada**: [canada_emissions.json](https://github.com/mlco2/codecarbon/blob/master/codecarbon/data/private_infra/2024/canada_emissions.json)
+- **North of EU**: [nordic_emissions.json](https://github.com/mlco2/codecarbon/blob/master/codecarbon/data/private_infra/nordic_emissions.json)
+- **USA**: [usa_emissions.json](https://github.com/mlco2/codecarbon/blob/master/codecarbon/data/private_infra/2023/usa_emissions.json)
+- **China**: [china_provincial_emissions.json](https://github.com/mlco2/codecarbon/blob/master/codecarbon/data/private_infra/2023/china_provincial_emissions.json)
+
+It also supports real-time data for Great Britain without Electricity Maps (see [#1257](https://github.com/mlco2/codecarbon/issues/1257)). For other sub-national regions, you can configure CodeCarbon to use the Electricity Maps API.
+
+## Can I adapt CodeCarbon for a private cloud with custom hardware specifications?
+
+CodeCarbon auto-detects your hardware. If you run in a private cloud or datacenter and know its Power Usage Effectiveness (PUE), you can specify it explicitly in your configuration.
+
+## Can CodeCarbon track AI training distributed across multiple servers?
+
+Yes. Run CodeCarbon on each node and use the CodeCarbon API to aggregate the emissions data from all servers.
 
 ## How do I offset my emissions?
 
