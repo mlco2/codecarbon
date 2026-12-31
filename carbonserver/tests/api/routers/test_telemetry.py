@@ -165,7 +165,35 @@ def test_rate_limit_memory_is_bounded(monkeypatch):
     for host in ("1.1.1.1", "2.2.2.2", "3.3.3.3"):
         telemetry._rate_limited(host)
 
-    assert list(telemetry._recent_requests) == ["3.3.3.3"]
+    # The least recently seen IP is forgotten, not every IP.
+    assert list(telemetry._recent_requests) == ["2.2.2.2", "3.3.3.3"]
+
+
+def test_new_ips_cannot_reset_a_limited_ip(monkeypatch):
+    """Sending from many addresses must not wipe the count of an IP that is
+    over its limit and keeps sending."""
+    monkeypatch.setattr(telemetry, "MAX_TRACKED_IPS", 3)
+    monkeypatch.setattr(telemetry, "RATE_LIMIT", 1)
+
+    assert telemetry._rate_limited("6.6.6.6") is False
+    for i in range(10):
+        telemetry._rate_limited(f"10.0.0.{i}")
+        assert telemetry._rate_limited("6.6.6.6") is True
+
+
+def test_ips_with_expired_windows_are_forgotten(monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(telemetry.time, "monotonic", lambda: now[0])
+
+    telemetry._rate_limited("1.1.1.1")
+    telemetry._rate_limited("2.2.2.2")
+    now[0] += telemetry.RATE_WINDOW_SECONDS / 2
+    telemetry._rate_limited("2.2.2.2")
+    now[0] += telemetry.RATE_WINDOW_SECONDS / 2 + 1
+    telemetry._rate_limited("3.3.3.3")
+
+    # 1.1.1.1 has nothing left in the window; 2.2.2.2 still has a request.
+    assert list(telemetry._recent_requests) == ["2.2.2.2", "3.3.3.3"]
 
 
 def test_timestamp_is_truncated_to_the_hour_and_made_utc():
